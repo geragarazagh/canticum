@@ -63,7 +63,7 @@ struct Disc: Codable, Hashable, Identifiable, Sendable {
     static func == (a: Disc, b: Disc) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 }
-struct DiscPage: Sendable { var disc: Disc, artists: [Artist] = [], line = "", length = "", text = "", songs: [Track] = [], next: String? = nil }
+struct DiscPage: Codable, Sendable { var disc: Disc, artists: [Artist] = [], line = "", length = "", text = "", songs: [Track] = [], next: String? = nil }
 /// An artist as a round picture: in a row of Home, or among those an account follows.
 struct Star: Codable, Hashable, Identifiable, Sendable {
     var artist: Artist, art: String?, sub = ""

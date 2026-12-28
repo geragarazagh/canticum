@@ -150,7 +150,10 @@ struct SongTable: View {
     private var loose: String? { playlist.flatMap { id in lib.playlist(id)?.mine == true && lib.sorts[id] == nil && (all == nil || all?.count == songs.count) ? id : nil } }
     private var sort: Binding<[Order]> {
         .init(get: { (lib.sorts[key] ?? (key == "artist" ? Sort(by: .plays, up: false) : nil)).map { [Order($0.by, $0.up ? .forward : .reverse)] } ?? [] },
-              set: { if let n = $0.first { lib.sort(key, Sort(by: n.by, up: n.order == .forward)) } })
+              set: { if let n = $0.first {
+                  // An album has an order of its own, and no menu to come back to it by: the third press does.
+                  if album, let o = lib.sorts[key], o.by == n.by, !o.up, n.order == .forward { lib.sort(key, nil); return }
+                  lib.sort(key, Sort(by: n.by, up: n.order == .forward)) } })
     }
     // Figures have one width in every list and stand at the same distance from the right edge; the words share the rest.
     // What and whose, then when, how loved, how long. The artist's page has no Artist: there the playlist stands in its place.
@@ -482,6 +485,8 @@ struct Main: View {
         @Bindable var lib = Library.shared
         NavigationSplitView(columnVisibility: .init(get: { lib.people.isEmpty || !sidebar ? .detailOnly : .all }, set: { if !lib.people.isEmpty { sidebar = $0 != .detailOnly; UserDefaults.standard.set(sidebar, forKey: "sidebar") } })) {
             List(selection: .init(get: { lib.screen as Screen? }, set: { if let s = $0, lib.whole == nil, s != lib.screen { if case .playlist(let id) = s, id.hasPrefix("new-") { return }; lib.open(s) } })) { Sidebar() }
+            // A name is about to be typed there.
+            .onChange(of: lib.naming) { if lib.naming != nil, !sidebar { sidebar = true; UserDefaults.standard.set(true, forKey: "sidebar") } }
             .contextMenu(forSelectionType: Screen.self) { ids in
                 switch ids.first {
                 case .playlist(let id)?: if let p = lib.playlist(id), !lib.isNew(p) { ListMenu(p: p) }

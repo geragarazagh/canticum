@@ -118,7 +118,7 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     private let file = folder.appending(path: "library.json"), stateFile = folder.appending(path: "state.json"), hasFile = folder.appending(path: "sections.json")
 
     /// What the app comes back to at its next launch.
-    private struct State: Codable { var sorts: [String: Sort] = [:]; var order: [String] = []; var added: Set<String> = []; var song: Track?; var list: String?; var seconds = 0.0; var shuffle = false; var rounds: Rounds?; var again: String? }        // a new field is optional: without it an older file would not be read at all
+    private struct State: Codable { var sorts: [String: Sort] = [:]; var order: [String] = []; var added: Set<String> = []; var song: Track?; var list: String?; var seconds = 0.0; var shuffle = false; var rounds: Rounds?; var again: String?; var queue: [Track]?; var from: Source?; var songs: [Track]? }        // a new field is optional: without it an older file would not be read at all
 
     init(_ p: Player) {
         player = p; nav = Nav(.nowhere); nav.lib = self
@@ -130,7 +130,8 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         active = UserDefaults.standard.string(forKey: "active").flatMap { i in Person.all.first { $0.id == i } } ?? Person.all.first; index()
         nav.begin(fresh)
         player.start(s.shuffle, s.again.flatMap(Again.init) ?? .off); player.rounds = s.rounds ?? Rounds()
-        if let t = s.song, let id = s.list, let mine = playlist(id)?.tracks.first(where: { $0.id == t.id }) { player.restore(mine, songs(id), .playlist(id), at: s.seconds) }
+        if let t = s.song, let id = s.list, let mine = playlist(id)?.tracks.first(where: { $0.id == t.id }) { player.restore(mine, songs(id), .playlist(id), at: s.seconds, queue: s.queue ?? []) }
+        else if let t = s.song, let from = s.from, let l = s.songs, l.contains(where: { $0.id == t.id }) { player.restore(t, l, from, at: s.seconds, queue: s.queue ?? []) }
         player.changed = { [weak self] in self?.remember() }
         player.journal.full = { [weak self] in self?.whole != nil }
         player.journal.named = { [weak self] s in switch s { case .playlist(let id): .init(kind: "playlist", id: id, title: self?.playlist(id)?.title); case .artist(let a): .init(kind: "artist", id: a, title: self?.sheets[a]?.page?.artist.name); case .search(let q): .init(kind: "search", id: nil, title: q); case .disc(let id): .init(kind: id.hasPrefix("MPRE") ? "album" : "playlist", id: id, title: self?.sleeves.keys.first { $0.id == id }?.title); case .row(let r): .init(kind: "home", id: nil, title: r) } }
@@ -148,7 +149,11 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     func remember() {
         var s = State(sorts: sorts, order: order, added: added, shuffle: player.shuffle, rounds: player.rounds, again: player.again.rawValue)
         s.sorts = s.sorts.filter { k, _ in k == "artist" || playlist(k) != nil }        // a search and a page of an album forget theirs
-        if case .playlist(let id)? = player.source, let (t, at) = player.mark { s.song = t; s.list = id; s.seconds = at }
+        if let from = player.source, let (t, at) = player.mark {
+            s.song = t; s.seconds = at; s.queue = player.kept
+            // An album's or an artist's songs are not in the library's own file: they go along, as many as are ever heard of them.
+            if case .playlist(let id) = from { s.list = id } else { s.from = from; s.songs = Array(player.laidOut.prefix(500)) }
+        }
         if let d = try? JSONEncoder().encode(s) { try? d.write(to: stateFile, options: .atomic) }
     }
 
@@ -229,7 +234,11 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         // The first time they are shown before their songs have come.
         if known.isEmpty, pending.isEmpty, !Task.isCancelled { filling.insert(p); playlists = dressed(playlists.filter { $0.who != p } + l); tidy() }
         try await withThrowingTaskGroup(of: (Int, [Track], String?, String?).self) { g in
+            // Four at a time: a library of a hundred lists asked for at once is what gets an address shut out.
+            var out = 0
             for (i, q) in l.enumerated() {
+                if out >= 4, let (i, t, v, s) = try await g.next() { l[i].tracks = t; l[i].privacy = v; l[i].size = s; out -= 1 }
+                out += 1
                 g.addTask {
                     let seen = Seen(), old = known[q.id]
                     do {
@@ -257,7 +266,7 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     private func keep() { if let d = try? JSONEncoder().encode(sure) { try? d.write(to: file, options: .atomic) } }
     /// In one's own order, a new one at the end, and with what is known of each song.
     private func dressed(_ l: [Playlist]) -> [Playlist] {
-        let at = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        let at = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         return l.enumerated().sorted { (at[$0.element.id] ?? 1000 + $0.offset) < (at[$1.element.id] ?? 1000 + $1.offset) }.map { var p = $0.element; p.tracks = facts.fill(p.tracks); return p }
     }
     private func learn() {
@@ -438,7 +447,7 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         func fits(_ l: String...) -> Bool { w.allSatisfy { x in l.contains { $0.localizedStandardContains(x) } } }
         let mine = playlists.filter { $0.who == active }.flatMap(\.tracks).filter { fits($0.title, $0.artist) && seen.insert($0.video).inserted }.map { var t = $0; t.entry = nil; t.list = nil; return t }
         f.songs = mine
-        if near, let h = active.flatMap({ has[$0] }) { f.discs = h.albums.filter { fits($0.title, $0.sub) }; f.artists = h.stars.filter { fits($0.artist.name) }.map { ArtistPage(artist: $0.artist, art: $0.art, songs: []) } }
+        if near, let h = active.flatMap({ has[$0] }) { f.discs = h.albums.filter { fits($0.title, $0.sub) } + laidBy().filter { d in fits(d.title, d.sub) && !h.albums.contains { $0.id == d.id } }; f.artists = h.stars.filter { fits($0.artist.name) }.map { ArtistPage(artist: $0.artist, art: $0.art, songs: []) } }
         f.work = Task {
             try? await Task.sleep(for: .milliseconds(180))          // while one types, not a question for every letter
             guard !Task.isCancelled else { return }
@@ -458,9 +467,30 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
             catch is CancellationError {} catch { if !Task.isCancelled { if !near { f.artists = []; f.discs = [] }; f.searching = false; f.fault = error.localizedDescription } }
         }
     }
+    /// The page of an album or a playlist of others whose songs are on the disk is kept beside them.
+    private static let pages = folder.appending(path: "Pages")
+    private static func shelved(_ d: Disc) -> DiscPage? { (try? Data(contentsOf: pages.appending(path: d.id + ".json"))).flatMap { try? JSONDecoder().decode(DiscPage.self, from: $0) } }
+    /// The albums that lie on the disk, saved to the library or not: the search in it finds them.
+    private func laidBy() -> [Disc] {
+        if let paged { return paged }
+        let l = ((try? FileManager.default.contentsOfDirectory(at: Self.pages, includingPropertiesForKeys: nil)) ?? []).compactMap { u in (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(DiscPage.self, from: $0) }?.disc }
+        paged = l; return l
+    }
+    @ObservationIgnored private var paged: [Disc]?
+    private func put(_ p: DiscPage, _ d: Disc) {
+        paged = nil; try? FileManager.default.createDirectory(at: Self.pages, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(p).write(to: Self.pages.appending(path: d.id + ".json"), options: .atomic)
+    }
+    private func shelve(_ d: Disc, _ s: Sleeve) {
+        guard let p = s.page, keeps(p.disc) || p.songs.contains(where: { Shelf.shared.have[$0.video] != nil }) else { return }
+        put(p, d)
+    }
+    /// Its songs have just been asked for: they will be on the disk, and so is the page to be.
+    func shelve(_ d: Disc) { if let p = sleeves[d]?.page { put(p, d) } }
     private func part(_ l: [Track], _ s: Sleeve, _ d: Disc) { s.page?.songs = facts.fill(l.map { var t = $0; t.entry = nil; t.list = nil; return t }); player.follow(songs(d), .disc(d.id)) }
     private func load(_ d: Disc) {
         let s = sleeves[d] ?? Sleeve(); sleeves[d] = s
+        if s.page == nil { s.page = Self.shelved(d) }          // one that lies on the disk is there at once, and without the internet
         s.fault = nil; s.short = nil; s.opened = false; s.work?.cancel()
         s.work = Task {
             do {
@@ -474,7 +504,7 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
                     let all = try await YouTube.shared.tracks(of: next, who: who, part: { l in if had == nil { await self.part(l, s, d) } })
                     guard !Task.isCancelled else { return }; part(all, s, d)
                 } else { player.follow(songs(d), .disc(d.id)) }
-                s.opened = true
+                s.opened = true; shelve(d, s)
                 if !d.isAlbum { await facts.years(s.page?.songs ?? []) { [self] in if !Task.isCancelled, let l = s.page?.songs { s.page?.songs = facts.fill(l) } } }
             }
             catch is CancellationError {} catch { if !Task.isCancelled { s.opened = true; if s.page == nil { s.fault = error.localizedDescription } else { s.short = error.localizedDescription } } }
@@ -754,7 +784,7 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     private func create(_ title: String, _ songs: [Track]) {
         // It stands there at once under a name of ours; YouTube's own comes with the answer.
         guard let who = active else { return }
-        let mine = "new-" + UUID().uuidString
+        let mine = "new-" + UUID().uuidString, stood = screen
         player.journal.note("new playlist", ["playlist": title])
         withAnimation(Motion.move) { playlists.append(Playlist(id: mine, title: title, art: nil, tracks: [], who: who, own: true, privacy: "PRIVATE")) }
         change("The playlist \(title) was not made.") { [self] in
@@ -763,7 +793,8 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
             sure.append(Playlist(id: id, title: title, art: nil, tracks: [], who: who, own: true, privacy: "PRIVATE")); keep()
             if let i = playlists.firstIndex(where: { $0.id == mine }) { playlists[i].id = id }
             order = playlists.map(\.id); remember()
-            if songs.isEmpty { open(.playlist(id)) } else { add(songs, to: id) }
+            // Whoever has gone elsewhere meanwhile is not pulled back.
+            if songs.isEmpty { if screen == stood { open(.playlist(id)) } } else { add(songs, to: id) }
         }
     }
     /// Not yet at YouTube: nothing can be done with it but wait.

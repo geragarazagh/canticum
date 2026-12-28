@@ -94,6 +94,8 @@ import Observation
     }
     /// A file taken away by hand is simply not here any more.
     func look() {
+        // The whole folder away (a disk not connected, a move half done) says nothing of the songs in it.
+        guard FileManager.default.fileExists(atPath: Self.folder.path) else { return }
         let h = have.filter { FileManager.default.fileExists(atPath: Self.folder.appending(path: $0.value.file).path) }
         if h.count != have.count { have = h; keep() }
     }
@@ -119,7 +121,7 @@ import Observation
     /// A playlist as its button tells it. Songs in the line are under way, even while the line rests for half a minute.
     func state(_ l: [Track]) -> Keeping {
         let gone = missing(l); if gone.isEmpty { return .yes }
-        let v = Set(waiting.map(\.video)); guard gone.contains(where: { v.contains($0.video) }) else { return .no }
+        let v = Set(waiting.map(\.video)); guard gone.allSatisfy({ v.contains($0.video) }) else { return .no }          // one song of it on its way is not the list on its way
         return stalled.map(Keeping.stopped) ?? .on(Double(l.count - gone.count) / Double(max(1, l.count)))
     }
     func want(_ l: [Track]) {

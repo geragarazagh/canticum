@@ -3,6 +3,8 @@ import SwiftUI
 // `canticum-cli COMMAND` from a terminal talks to the running app; with no words the app opens. (Finder and Xcode add words of their own that start with a dash.)
 let words = Array(CommandLine.arguments.dropFirst())
 if let w = words.first, !w.hasPrefix("-NS"), !w.hasPrefix("-Apple") { Control.ask(words) }
+// By its link and with no words, from a terminal: the commands, not a second copy of the app at work on the same files.
+if words.isEmpty, isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 { Control.ask(["help"]) }
 
 let app = NSApplication.shared
 let delegate = Delegate()

@@ -164,17 +164,17 @@ struct DiscView: View {
             Button { lib.player.play(all: songs, .disc(d.id), shuffled: false) } label: { Pill(name: bare ? "" : "Play", icon: "play.fill") }.buttonStyle(.plain).hand().disabled(songs.isEmpty)
             Button { lib.player.play(all: songs, .disc(d.id), shuffled: true) } label: { Pill(name: bare ? "" : "Shuffle", icon: "shuffle") }.buttonStyle(.plain).hand().help("Shuffle").accessibilityLabel("Shuffle").disabled(songs.isEmpty)
             if d.list != nil, lib.active != nil, !lib.owns(d) { let on = lib.keeps(d); Tool(name: on ? "Remove from Library" : "Add to Library", icon: on ? "checkmark.circle.fill" : "plus.circle", on: on) { lib.keep(d, !on) } }
-            if !songs.isEmpty { SaveTool(songs: songs) }
+            if !songs.isEmpty { SaveTool(songs: songs) { lib.shelve(d) } }
             if !sleeve.opened { ProgressView().controlSize(.small) }
         }.fixedSize()
     }
 }
 /// The arrow of a page: all its songs to the disk.
 private struct SaveTool: View {
-    var songs: [Track]
+    var songs: [Track], asked: () -> Void = {}
     var body: some View {
-        let shelf = Shelf.shared, s = shelf.state(songs), n = KeepSign.name(s, done: "Downloaded")
-        Button { switch s { case .no: shelf.want(shelf.missing(songs)); case .on: shelf.cancel(songs); case .stopped: shelf.go(); case .yes: break } } label: { KeepSign(state: s).foregroundStyle(.secondary).frame(width: z(34), height: z(34)).contentShape(.rect) }
+        let shelf = Shelf.shared, s = shelf.state(songs), n = KeepSign.name(s, done: "Show in Finder")
+        Button { switch s { case .no: asked(); shelf.want(shelf.missing(songs)); case .on: shelf.cancel(songs); case .stopped: shelf.go(); case .yes: NSWorkspace.shared.activateFileViewerSelecting(songs.compactMap { shelf.file($0.video)?.url }) } } label: { KeepSign(state: s).foregroundStyle(.secondary).frame(width: z(34), height: z(34)).contentShape(.rect) }
             .buttonStyle(.plain).hand().help(n).accessibilityLabel(n)
     }
 }

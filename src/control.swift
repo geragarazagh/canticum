@@ -53,6 +53,9 @@ import AppKit
             let app = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             print(app.flatMap(Bundle.init(url:))?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"); exit(0) }
         if w[0] == "update" { Updates.run { send([$0]) } }
+        var w = w
+        // The app stands in another folder than the terminal.
+        if w[0] == "cover", let i = w.firstIndex(of: "="), i + 1 < w.count { let p = w[(i + 1)...].joined(separator: " "); w = Array(w[...i]) + [URL(filePath: p).standardizedFileURL.path] }
         guard let s = send(w) else { FileHandle.standardError.write(Data("Canticum is not open, or did not answer.\n".utf8)); exit(1) }
         if s.hasPrefix("!") { FileHandle.standardError.write(Data((s.dropFirst() + "\n").utf8)); exit(1) }
         print(s); exit(0)
@@ -124,7 +127,12 @@ import AppKit
         case "remove": guard case .playlist(let id) = lib.screen, let n = Int(rest), lib.shown.indices.contains(n - 1) else { return "!remove: a number of the shown playlist" }; lib.remove([lib.shown[n - 1].id], from: id)
         case "new": guard !rest.isEmpty else { return "!new TITLE" }; lib.new(); lib.named(rest)
         case "rename": let x = rest.components(separatedBy: " = "); guard x.count == 2, let l = list(x[0]), l.mine else { return "!rename PLAYLIST = TITLE" }; lib.naming = l.id; lib.named(x[1])
-        case "delete": guard let l = list(rest), l.mine else { return "!no such playlist: \(rest)" }; lib.delete(l)
+        case "delete":
+            // It cannot be taken back, so two of one name are not guessed between.
+            let same = lib.playlists.filter { $0.id == rest || $0.title.localizedCaseInsensitiveCompare(rest) == .orderedSame }.filter(\.mine)
+            guard let l = same.first else { return "!no such playlist: \(rest)" }
+            guard same.count == 1 else { return "!several are called so, give the id: " + same.map { "\($0.id) (\($0.tracks.count) songs, \($0.who?.name ?? ""))" }.joined(separator: ", ") }
+            lib.delete(l)
         case "tabs": return lib.leaves.enumerated().map { "\($0 + 1)\t\($1 === lib.leaf ? "*" : " ")\t\(lib.sounds($1) ? "playing" : "still")\t\(lib.name($1))" }.joined(separator: "\n")
         case "new-tab": lib.nav.new()
         case "reopen": lib.nav.reopen()
@@ -139,7 +147,7 @@ import AppKit
         case "download": let l = rest == "all" ? lib.playlists.filter(\.mine).flatMap(\.tracks) : list(rest)?.tracks; guard let l else { return "!no such playlist: \(rest)" }; Shelf.shared.want(Shelf.shared.missing(l))
         case "files": return "\(Shelf.shared.have.count) in \(Shelf.folder.path), \(Shelf.shared.waiting.count) waiting, \(Shelf.shared.failed.count) refused"
         case "play":
-            let n = w.count > 2 ? Int(w.last!) : nil
+            let n = w.count > 2 && list(rest) == nil ? Int(w.last!) : nil          // a title may end in a number
             guard let l = list(n == nil ? rest : w[1..<(w.count - 1)].joined(separator: " ")) else { return "!no such playlist: \(rest)" }
             let s = lib.songs(l.id)
             if let n { guard s.indices.contains(n - 1) else { return "!it has \(s.count) songs" }; p.play(s[n - 1], from: s, .playlist(l.id)) } else { p.play(all: s, .playlist(l.id), shuffled: p.shuffle) }

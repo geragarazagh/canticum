@@ -10,6 +10,8 @@ import AppKit
       playlists                 the playlists of every account: id, number of songs, title, whose
       accounts | account NAME   who is signed in; whose name things are done in
       sort-albums title|artist|newest|oldest
+      downloads                 the songs on the disk; download-song NUMBER, remove-download NUMBER of the songs shown
+      open LINK                 a link of YouTube Music: a song, an album, a playlist, an artist, a search
       home | albums | artists   the pages of that account; discs: what stands on such a page, or among what was found
       album NUMBER              one of discs
       like | dislike            the song that plays; a second time takes it back
@@ -83,6 +85,10 @@ import AppKit
         case "accounts": return lib.people.map { "\(Person($0.id) == lib.active ? "*" : " ")\t\(lib.signed.contains(Person($0.id)) ? "in" : "out")\t\($0.name)\t\($0.handle)" }.joined(separator: "\n")
         case "account": guard let q = Person.find(rest) else { return "!no such account: \(rest)" }; lib.hand(to: q)
         case "home": guard let a = lib.active else { return "!nobody is signed in" }; lib.open(.home(a))
+        case "downloads": lib.open(.downloads)
+        case "open": guard let u = URL(string: rest), lib.arrive(u, own: false) else { return "!not a link of YouTube Music: \(rest)" }
+        case "remove-download": guard let n = Int(rest), lib.shown.indices.contains(n - 1) else { return "!remove-download NUMBER of the songs shown" }; Shelf.shared.remove([lib.shown[n - 1].video], lib.undo)
+        case "download-song": guard let n = Int(rest), lib.shown.indices.contains(n - 1) else { return "!download-song NUMBER of the songs shown" }; Shelf.shared.want([lib.shown[n - 1]])
         case "albums": guard let a = lib.active else { return "!nobody is signed in" }; lib.open(.albums(a))
         case "artists": guard let a = lib.active else { return "!nobody is signed in" }; lib.open(.artists(a))
         case "discs": return discs.enumerated().map { "\($0 + 1)\t\($1.id)\t\($1.title)\t\($1.sub)" }.joined(separator: "\n")
@@ -120,7 +126,7 @@ import AppKit
         case "seek": guard let s = Double(rest), s.isFinite, p.current != nil else { return "!seek: a number of seconds, while a song is on" }; p.seek(s)
         case "sort":
             // nosemgrep (the name a list is sorted under, not a secret)
-            let key: String; switch lib.screen { case .playlist(let id): key = id; case .artist: key = "artist"; case .search, .library: key = "search"; case .disc(let d): key = d.id; default: return "!no songs are shown" }
+            let key: String; switch lib.screen { case .playlist(let id): key = id; case .artist: key = "artist"; case .search, .library: key = "search"; case .disc(let d): key = d.id; case .downloads: key = "downloads"; default: return "!no songs are shown" }
             if rest == "none" { lib.sort(key, nil) } else { guard w.count > 1, let c = Column(rawValue: w[1]) else { return "!sort: " + Column.allCases.map(\.rawValue).joined(separator: ", ") + " or none" }; lib.sort(key, Sort(by: c, up: w.last != "down")) }
         case "songs": return lib.shown.enumerated().map { "\($0 + 1)\t\($1.id)\t\($1.title)\t\($1.artist)\t\($1.released ?? "")\t\($1.plays ?? 0)\t\($1.time)" }.joined(separator: "\n")
         case "add": guard w.count > 2, let n = Int(w[1]), lib.shown.indices.contains(n - 1), let l = list(w.dropFirst(2).joined(separator: " ")) else { return "!add NUMBER PLAYLIST" }; lib.add([lib.shown[n - 1]], to: l.id)

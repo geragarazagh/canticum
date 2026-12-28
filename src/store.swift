@@ -72,7 +72,8 @@ import Observation
 /// The songs as files in Music, Canticum: AAC as YouTube gives it, not encoded again, with title, artist, album, year and cover.
 @MainActor @Observable final class Shelf {
     static let shared = Shelf()
-    struct Saved: Codable { var file: String; var gain: Float; var kbps: Int; var length: Double? }
+    /// `track`: the song itself, so that what lies here is a list of its own, with no playlist round it. Files of before have it put in by `know`.
+    struct Saved: Codable { var file: String; var gain: Float; var kbps: Int; var length: Double?; var track: Track? = nil; var size: Int? = nil }
     private(set) var have: [String: Saved] = [:]
     private(set) var waiting: [Track] = []
     private(set) var failed: [String: String] = [:]             // songs that could not be saved, by title: told once when the line is through
@@ -93,9 +94,10 @@ import Observation
         look()
     }
     /// A file taken away by hand is simply not here any more.
+    private(set) var away = false          // the folder is not there: its songs are remembered and may be fetched again
     func look() {
         // The whole folder away (a disk not connected, a move half done) says nothing of the songs in it.
-        guard FileManager.default.fileExists(atPath: Self.folder.path) else { return }
+        away = !FileManager.default.fileExists(atPath: Self.folder.path); if away { return }
         let h = have.filter { FileManager.default.fileExists(atPath: Self.folder.appending(path: $0.value.file).path) }
         if h.count != have.count { have = h; keep() }
     }
@@ -117,7 +119,7 @@ import Observation
     }
 
     /// What a press of the button would bring: not what YouTube has just refused to give, or the button would stand there for ever.
-    func missing(_ l: [Track]) -> [Track] { l.filter { have[$0.video] == nil && failed[$0.video] == nil } }
+    func missing(_ l: [Track]) -> [Track] { l.filter { (away || have[$0.video] == nil) && failed[$0.video] == nil } }
     /// A playlist as its button tells it. Songs in the line are under way, even while the line rests for half a minute.
     func state(_ l: [Track]) -> Keeping {
         let gone = missing(l); if gone.isEmpty { return .yes }
@@ -126,13 +128,50 @@ import Observation
     }
     func want(_ l: [Track]) {
         for t in l { failed[t.video] = nil }; var known = Set(waiting.map(\.video))
-        waiting += l.filter { have[$0.video] == nil && known.insert($0.video).inserted }
+        waiting += l.filter { (away || have[$0.video] == nil) && known.insert($0.video).inserted }
         keep(); go()
     }
     func cancel(_ l: [Track]) {
         let v = Set(l.map(\.video)); waiting.removeAll { v.contains($0.video) }
         for (k, t) in working where v.contains(k) { t.cancel() }
         keep()
+    }
+    private static func weigh(_ file: String) -> Int? { (try? FileManager.default.attributesOfItem(atPath: folder.appending(path: file).path))?[.size] as? Int }
+
+    // MARK: what lies here
+
+    /// Every song on the disk, by its name.
+    var songs: [Track] { away ? [] : have.values.compactMap(\.track).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
+    var weight: String { ByteCountFormatStyle(style: .file, spellsOutZero: false, locale: Locale(identifier: "en_US")).format(Int64(have.values.compactMap(\.size).reduce(0, +))) }
+    /// The songs saved before their names were kept with them: as the playlists and albums have them, or else as the file is called.
+    func know(_ all: [Track]) {
+        // One read off its file's name has no cover: it is put right when a list that knows it has come.
+        func bare(_ s: Saved) -> Bool { s.track?.art == nil }
+        guard have.values.contains(where: { bare($0) || $0.size == nil }) else { return }
+        let by = Dictionary(all.map { ($0.video, $0) }, uniquingKeysWith: { a, _ in a })
+        for (v, s) in have where s.track == nil || s.size == nil || (bare(s) && by[v] != nil) {
+            var t = (bare(s) ? by[v] : nil) ?? s.track ?? {
+                let n = s.file.replacing(/\.m4a$/, with: "").replacing(":", with: "/"), p = n.split(separator: " - ", maxSplits: 1).map(String.init)
+                return Track(video: v, title: p.last ?? n, artists: p.count == 2 ? [Artist(name: p[0])] : [], seconds: Int(s.length ?? 0))
+            }()
+            t.entry = nil; t.list = nil; t.saveToken = nil; have[v]?.track = t; have[v]?.size = Self.weigh(s.file)
+        }
+        keep()
+    }
+    /// Into the Trash; Undo brings them back. They stay in their playlists and play from YouTube.
+    func remove(_ videos: Set<String>, _ undo: UndoManager) {
+        var gone: [(String, Saved, URL)] = []
+        for v in videos { guard let f = file(v) else { have[v] = nil; continue }
+            var there: NSURL?
+            do { try FileManager.default.trashItem(at: f.url, resultingItemURL: &there) } catch { told?(error.localizedDescription); continue }
+            have[v] = nil; if let there { gone.append((v, f.saved, there as URL)) }
+        }
+        keep(); guard !gone.isEmpty else { return }
+        undo.registerUndo(withTarget: self) { s in MainActor.assumeIsolated {
+            for (v, k, u) in gone where s.have[v] == nil { if (try? FileManager.default.moveItem(at: u, to: Self.folder.appending(path: k.file))) != nil { s.have[v] = k } }
+            s.keep(); let back = Set(gone.map(\.0)); undo.registerUndo(withTarget: s) { s in MainActor.assumeIsolated { s.remove(back, undo) } }
+        } }
+        undo.setActionName(gone.count == 1 ? "Remove Download" : "Remove \(gone.count) Downloads")
     }
     private struct Spoilt: Error {}                             // this one song came wrong; the way to the others is open
     /// Three at a time; what is listened to goes its own way and does not stand in this line.
@@ -143,7 +182,7 @@ import Observation
             working[t.video] = Task {
                 var on = true
                 do {
-                    have[t.video] = try await fetch(t); drop(t)
+                    let s = try await fetch(t); if away { have[t.video] = s; look() } else { have[t.video] = s }; drop(t)
                 } catch where Task.isCancelled {} catch let f as Fault {
                     if case .refused = f { failed[t.video] = t.title; drop(t) } else {
                         on = false
@@ -186,7 +225,8 @@ import Observation
             try Task.checkCancellation()
             try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
             let name = free(t); try FileManager.default.moveItem(at: made, to: Self.folder.appending(path: name))
-            return Saved(file: name, gain: s.gain, kbps: s.kbps, length: s.length)
+            var plain = t; plain.entry = nil; plain.list = nil; plain.saveToken = nil
+            return Saved(file: name, gain: s.gain, kbps: s.kbps, length: s.length, track: plain, size: Self.weigh(name))
         }
         throw Spoilt()
     }

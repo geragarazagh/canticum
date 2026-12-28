@@ -36,11 +36,22 @@ struct SongMenu: View {
             Menu("Add to Playlist", systemImage: "plus") { PlaylistChoice(songs: songs) }
             Divider()
             if songs.count == 1 { LeadItems(t: first) } else { Button("Copy \(songs.count) Links", systemImage: "link") { lib.copy(songs) } }
+            Divider(); FileItems(songs: songs)
             if let inPlaylist, lib.playlist(inPlaylist)?.takes == true {
                 Divider()
                 Button(lib.playlist(inPlaylist)?.isLiked == true ? "Remove from Liked Music" : "Remove from Playlist", systemImage: "minus.circle") { lib.remove(Set(songs.map(\.id)), from: inPlaylist) }
             }
         }
+    }
+}
+/// To the disk, or off it.
+struct FileItems: View {
+    var songs: [Track]
+    var body: some View {
+        let shelf = Shelf.shared, line = Set(shelf.waiting.map(\.video)), away = songs.filter { shelf.have[$0.video] == nil }, on = away.filter { line.contains($0.video) }, here = songs.count - away.count
+        if away.count > on.count { Button(songs.count == 1 ? "Download" : "Download \(away.count - on.count)", systemImage: "arrow.down.circle") { shelf.want(away) } }
+        if !on.isEmpty { Button("Stop Download", systemImage: "stop.circle") { shelf.cancel(on) } }
+        if here > 0 { Button(songs.count == 1 ? "Remove Download" : here == 1 ? "Remove 1 Download" : "Remove \(here) Downloads", systemImage: "trash") { shelf.remove(Set(songs.map(\.video)).intersection(shelf.have.keys), Library.shared.undo) } }
     }
 }
 /// Where a song leads: its album, its artists, its link, its file.
@@ -102,7 +113,7 @@ struct ListMenu: View {
         case .no: Button("Download", systemImage: "arrow.down.circle") { shelf.want(shelf.missing(p.tracks)) }
         case .on: Button("Stop Download", systemImage: "stop.circle") { shelf.cancel(p.tracks) }
         case .stopped: Button("Go On Downloading", systemImage: "arrow.down.circle") { shelf.go() }
-        case .yes: EmptyView()
+        case .yes: if !p.tracks.isEmpty { Button("Remove Downloads", systemImage: "trash") { shelf.remove(Set(p.tracks.map(\.video)), lib.undo) } }
         }
         if let a = lib.address(.playlist(p.id)) { LinkItems(address: a) }
         Divider()
@@ -129,7 +140,7 @@ private struct Renew: View {
 
 struct SongTable: View {
     private var lib: Library { .shared }
-    enum Kind { case playlist(String), artist, search, disc(album: Bool) }
+    enum Kind { case playlist(String), artist, search, disc(album: Bool), files }
     static var row: CGFloat { z(38) + 8 }
     static let heading: CGFloat = 38       // measured: a row is its cell, 38, and 8 of the table's own; the artist's page gives the table its whole height
     var songs: [Track], all: [Track]? = nil, source: Source, kind: Kind         // all: what goes on after a song chosen among those the words in the field have left
@@ -143,16 +154,16 @@ struct SongTable: View {
     private var full: Bool { wide > z(wideKind ? 720 : 560) }
     @State private var spot: Column?            // the cell of that row the pointer is in: going to the next one, its coming may be told before the leaving
 
-    private var key: String { switch kind { case .playlist(let id): id; case .artist: "artist"; case .search: "search"; case .disc: if case .disc(let id) = source { id } else { "" } } }
+    private var key: String { switch kind { case .playlist(let id): id; case .artist: "artist"; case .search: "search"; case .files: "downloads"; case .disc: if case .disc(let id) = source { id } else { "" } } }
     private var playlist: String? { if case .playlist(let id) = kind { id } else { nil } }
     private var album: Bool { if case .disc(true) = kind { true } else { false } }
     /// Songs are put in another order by the mouse while the list stands in its own order and whole.
     private var loose: String? { playlist.flatMap { id in lib.playlist(id)?.mine == true && lib.sorts[id] == nil && (all == nil || all?.count == songs.count) ? id : nil } }
     private var sort: Binding<[Order]> {
-        .init(get: { (lib.sorts[key] ?? (key == "artist" ? Sort(by: .plays, up: false) : nil)).map { [Order($0.by, $0.up ? .forward : .reverse)] } ?? [] },
+        .init(get: { (lib.sorts[key] ?? (key == "artist" ? Sort(by: .plays, up: false) : key == "downloads" ? Sort(by: .artist, up: true) : nil)).map { [Order($0.by, $0.up ? .forward : .reverse)] } ?? [] },
               set: { if let n = $0.first {
                   // An album has an order of its own, and no menu to come back to it by: the third press does.
-                  if album, let o = lib.sorts[key], o.by == n.by, !o.up, n.order == .forward { lib.sort(key, nil); return }
+                  if album, let o = lib.sorts[key], o.by == n.by, o.up == (n.by == .plays) { lib.sort(key, nil); return }
                   lib.sort(key, Sort(by: n.by, up: n.order == .forward)) } })
     }
     // Figures have one width in every list and stand at the same distance from the right edge; the words share the rest.
@@ -196,7 +207,7 @@ struct SongTable: View {
             .onChange(of: lib.reveal, initial: true) { if playlist != nil, on, let r = lib.reveal { scroll.scrollTo(r, anchor: .center); lib.reveal = nil } }
         }
     }
-    private var wideKind: Bool { switch kind { case .search, .disc(false): true; default: false } }
+    private var wideKind: Bool { switch kind { case .search, .disc(false), .files: true; default: false } }
     @TableRowBuilder<Track> private var rows: some TableRowContent<Track> {
         if let id = loose {
             ForEach(songs) { t in TableRow(t).draggable(Drawn(song: t)) }
@@ -485,8 +496,6 @@ struct Main: View {
         @Bindable var lib = Library.shared
         NavigationSplitView(columnVisibility: .init(get: { lib.people.isEmpty || !sidebar ? .detailOnly : .all }, set: { if !lib.people.isEmpty { sidebar = $0 != .detailOnly; UserDefaults.standard.set(sidebar, forKey: "sidebar") } })) {
             List(selection: .init(get: { lib.screen as Screen? }, set: { if let s = $0, lib.whole == nil, s != lib.screen { if case .playlist(let id) = s, id.hasPrefix("new-") { return }; lib.open(s) } })) { Sidebar() }
-            // A name is about to be typed there.
-            .onChange(of: lib.naming) { if lib.naming != nil, !sidebar { sidebar = true; UserDefaults.standard.set(true, forKey: "sidebar") } }
             .contextMenu(forSelectionType: Screen.self) { ids in
                 switch ids.first {
                 case .playlist(let id)?: if let p = lib.playlist(id), !lib.isNew(p) { ListMenu(p: p) }
@@ -520,7 +529,9 @@ struct Main: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
             .safeAreaInset(edge: .bottom, spacing: 0) { if !lib.people.isEmpty { Bar() } }
-            .navigationTitle(name)
+            // A name is about to be typed in the sidebar.
+            .onChange(of: lib.naming) { if lib.naming != nil, !sidebar { sidebar = true; UserDefaults.standard.set(true, forKey: "sidebar") } }
+            .navigationTitle(name).navigationSubtitle(lib.screen == .downloads ? Shelf.shared.weight : "")
             .toolbar {
                 Ways()
                 if let p = listed, Download.stands(p, ticked) { ToolbarItem { Download(p: p) } }
@@ -532,16 +543,16 @@ struct Main: View {
             .task(id: ticked) { if ticked != nil { try? await Task.sleep(for: .seconds(Motion.tick)); if !Task.isCancelled { ticked = nil } } }
             .searchable(text: $lib.query, placement: .toolbar, prompt: Text(Library.site)).searchFocused($searching)
             .searchScopes($lib.reach, activation: .onSearchPresentation) { Text(Library.site).tag(Reach.all); if !lib.people.isEmpty { Text("Library").tag(Reach.library) }; if let p = lib.place { Text(p).tag(Reach.here) } }
-            .onSubmit(of: .search) { switch lib.screen { case .search(let q), .library(let q): if lib.find(lib.screen).fault != nil { lib.ask(q) }; default: break }; searching = false }
+            .onSubmit(of: .search) { if lib.enter(lib.query) { searching = false; return }; switch lib.screen { case .search(let q), .library(let q): if lib.find(lib.screen).fault != nil { lib.ask(q) }; default: break }; searching = false }
             .onChange(of: lib.askSearch) { searching = true }
         }
     }
-    private var name: String { switch lib.screen { case .playlist, .home, .albums, .artists: lib.title(lib.screen); default: "" } }
+    private var name: String { switch lib.screen { case .playlist, .home, .albums, .artists, .downloads: lib.title(lib.screen); default: "" } }
     @ViewBuilder private var other: some View {
         switch lib.screen {
         case .search(let q), .library(let q):
             let f = lib.find(lib.screen)
-            if f.songs.isEmpty, f.artists.isEmpty, f.discs.isEmpty { if let why = f.fault { Broken(why: why) { lib.ask(q) } } else if f.searching { Wait() } else { Blank(icon: "magnifyingglass", name: "Nothing Found") } } else {
+            if f.songs.isEmpty, f.artists.isEmpty, f.discs.isEmpty, f.lists.isEmpty { if let why = f.fault { Broken(why: why) { lib.ask(q) } } else if f.searching { Wait() } else { Blank(icon: "magnifyingglass", name: "Nothing Found") } } else {
                 VStack(spacing: 0) {
                     if let why = f.fault { HStack { Text(why).foregroundStyle(.secondary); Button("Try Again") { lib.ask(q) } }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 12) }
                     if !f.artists.isEmpty {
@@ -558,6 +569,8 @@ struct Main: View {
                         // The albums in one line, as many as the eye takes in; more of them by a scroll.
                         ScrollView(.horizontal) { LazyHStack(spacing: 24) { ForEach(f.discs) { FoundDisc(d: $0) } }.padding(.horizontal, 20) }.frame(height: z(52) + 14)
                     }
+                    // Playlists of other people, under the albums in the same way.
+                    if !f.lists.isEmpty { ScrollView(.horizontal) { LazyHStack(spacing: 24) { ForEach(f.lists) { FoundDisc(d: $0) } }.padding(.horizontal, 20) }.frame(height: z(52) + 14) }
                     if !f.songs.isEmpty { SongTable(songs: lib.songs(found: lib.screen), source: .search(q), kind: .search) } else { Spacer(minLength: 0) }
                 }.id(lib.leaf.id)
             }
@@ -569,6 +582,7 @@ struct Main: View {
             let s = lib.sleeve(d)
             if let p = s.page { DiscView(disc: d, page: p, sleeve: s).id(d.id) } else if let why = s.fault { Broken(why: why) { lib.refresh(asked: true) } } else { Wait() }
         case .home(let p): HomeView(p: p).id(p)
+        case .downloads: if lib.files.isEmpty { Blank(icon: "arrow.down.circle", name: "No Downloads") } else { SongTable(songs: lib.shown, all: lib.files, source: .files, kind: .files) }
         case .albums(let p): CoverPage(tiles: lib.albums(p).filter { lib.sifted($0.title + " " + $0.sub) }.map(Tile.disc), icon: "square.stack").id(lib.screen)
         case .artists(let p): CoverPage(tiles: (lib.has[p]?.stars ?? []).filter { lib.sifted($0.artist.name) }.map(Tile.star), icon: "music.microphone").id(lib.screen)
         case .nowhere: if lib.people.isEmpty { Welcome() } else if let why = lib.fault { Broken(why: why) { lib.refresh(asked: true) } } else if lib.playlists.isEmpty { Wait() } else { Color.clear }

@@ -2,7 +2,7 @@ import SwiftUI
 import Observation
 
 /// nowhere: there is no playlist. `library`: words looked for in what the account has saved, not in all of YouTube Music.
-enum Screen: Codable, Hashable { case nowhere, playlist(String), search(String), artist(Artist), library(String), disc(Disc), home(Person), albums(Person), artists(Person) }
+enum Screen: Codable, Hashable { case nowhere, playlist(String), search(String), artist(Artist), library(String), disc(Disc), home(Person), albums(Person), artists(Person), downloads }
 /// Where the search field looks: everywhere, in the account's library, in what is shown.
 enum Reach: Hashable { case all, library, here }
 enum Whole: Hashable { case playlist(String), song }                    // what is open on the whole screen
@@ -17,6 +17,7 @@ struct Sort: Codable, Hashable { var by: Column; var up: Bool }
 @MainActor @Observable final class Find {
     fileprivate(set) var artists: [ArtistPage] = []
     fileprivate(set) var discs: [Disc] = []
+    fileprivate(set) var lists: [Disc] = []             // playlists of other people
     fileprivate(set) var songs: [Track] = []
     fileprivate(set) var fault: String?
     fileprivate(set) var searching = false
@@ -134,7 +135,7 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         else if let t = s.song, let from = s.from, let l = s.songs, l.contains(where: { $0.id == t.id }) { player.restore(t, l, from, at: s.seconds, queue: s.queue ?? []) }
         player.changed = { [weak self] in self?.remember() }
         player.journal.full = { [weak self] in self?.whole != nil }
-        player.journal.named = { [weak self] s in switch s { case .playlist(let id): .init(kind: "playlist", id: id, title: self?.playlist(id)?.title); case .artist(let a): .init(kind: "artist", id: a, title: self?.sheets[a]?.page?.artist.name); case .search(let q): .init(kind: "search", id: nil, title: q); case .disc(let id): .init(kind: id.hasPrefix("MPRE") ? "album" : "playlist", id: id, title: self?.sleeves.keys.first { $0.id == id }?.title); case .row(let r): .init(kind: "home", id: nil, title: r) } }
+        player.journal.named = { [weak self] s in switch s { case .playlist(let id): .init(kind: "playlist", id: id, title: self?.playlist(id)?.title); case .artist(let a): .init(kind: "artist", id: a, title: self?.sheets[a]?.page?.artist.name); case .search(let q): .init(kind: "search", id: nil, title: q); case .disc(let id): .init(kind: id.hasPrefix("MPRE") ? "album" : "playlist", id: id, title: self?.sleeves.keys.first { $0.id == id }?.title); case .row(let r): .init(kind: "home", id: nil, title: r); case .files: .init(kind: "downloads") } }
         player.whose = { [weak self] in self?.active }
         player.turned = { [weak self] in self?.turned($0) }; if player.current != nil { turned(player.current) }
         player.heard = { [weak self] in self?.report($0, $1, $2) }
@@ -142,13 +143,13 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         Shelf.shared.trouble = { [weak self] f, t in self?.player.trouble = Trouble(f, t) }
         Shelf.shared.told = { [weak self] in self?.tell($0) }
         if case .home(let p) = screen { front(p, anew: false) }
-        refresh()
+        know(); refresh()
     }
     /// Two things to be told at once stand in one message: neither covers the other.
     private func tell(_ s: String) { notice = notice.map { $0 + "\n" + s } ?? s }
     func remember() {
         var s = State(sorts: sorts, order: order, added: added, shuffle: player.shuffle, rounds: player.rounds, again: player.again.rawValue)
-        s.sorts = s.sorts.filter { k, _ in k == "artist" || playlist(k) != nil }        // a search and a page of an album forget theirs
+        s.sorts = s.sorts.filter { k, _ in k == "artist" || k == "downloads" || playlist(k) != nil }        // a search and a page of an album forget theirs
         if let from = player.source, let (t, at) = player.mark {
             s.song = t; s.seconds = at; s.queue = player.kept
             // An album's or an artist's songs are not in the library's own file: they go along, as many as are ever heard of them.
@@ -298,6 +299,8 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     func songs(_ a: Artist) -> [Track] { sorted(sheet(a).page?.songs ?? [], sorts["artist"] ?? Sort(by: .plays, up: false)) }
     func songs(found s: Screen) -> [Track] { sorted(find(s).songs, sorts["search"]) }
     func songs(_ d: Disc) -> [Track] { sorted(sleeve(d).page?.songs ?? [], sorts[d.id]) }
+    /// What lies on the disk: it plays without the internet.
+    var files: [Track] { sorted(facts.fill(Shelf.shared.songs), sorts["downloads"] ?? Sort(by: .artist, up: true)) }
     func sleeve(_ d: Disc) -> Sleeve { sleeves[d] ?? Sleeve() }
     /// What of it the window shows: all, or what the words in the field leave.
     func sifted(_ l: [Track]) -> [Track] { sift.isEmpty ? l : l.filter { t in sift.allSatisfy { t.title.localizedStandardContains($0) || t.artist.localizedStandardContains($0) || (t.album ?? "").localizedStandardContains($0) } } }
@@ -330,18 +333,19 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         sorts[key] = s; remember()
         if key == "artist" { if case .artist(let a) = screen { player.follow(songs(a), .artist(a.id ?? a.name)) } }
         else if case .disc(let d) = screen, d.id == key { player.follow(songs(d), .disc(key)) }
+        else if key == "downloads" { player.follow(files, .files) }
         else if key != "search" { player.follow(songs(key), .playlist(key)) }
     }
     private func followAll() { if case .playlist(let id)? = player.source, playlist(id) != nil { player.follow(songs(id), .playlist(id)) } }
 
     var source: Source? { source(screen) }
     func source(_ s: Screen) -> Source? {
-        switch s { case .playlist(let id): .playlist(id); case .search(let q), .library(let q): .search(q); case .artist(let a): .artist(a.id ?? a.name); case .disc(let d): .disc(d.id); default: nil }
+        switch s { case .playlist(let id): .playlist(id); case .search(let q), .library(let q): .search(q); case .artist(let a): .artist(a.id ?? a.name); case .disc(let d): .disc(d.id); case .downloads: .files; default: nil }
     }
     /// What is shown is still coming in.
     var coming: Bool { switch screen { case .search, .library: find(screen).searching; case .artist(let a): !sheet(a).opened; case .disc(let d): !sleeve(d).opened; default: false } }
     var shown: [Track] {
-        switch screen { case .playlist(let id): sifted(songs(id)); case .search, .library: sorted(find(screen).songs, sorts["search"]); case .artist(let a): sheet(a).tab == .songs ? songs(a) : []; case .disc(let d): sifted(songs(d)); default: [] }
+        switch screen { case .playlist(let id): sifted(songs(id)); case .search, .library: sorted(find(screen).songs, sorts["search"]); case .artist(let a): sheet(a).tab == .songs ? songs(a) : []; case .disc(let d): sifted(songs(d)); case .downloads: sifted(files); default: [] }
     }
 
     // MARK: going about
@@ -367,6 +371,7 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         case .home(let p): hand(to: p); quiet(""); front(p, anew: false)
         case .albums(let p), .artists(let p): hand(to: p); quiet("")
         case .nowhere: quiet("")
+        case .downloads: quiet(""); know()
         }
         // What no tab leads to any more is let go.
         let on = Set(leaves.flatMap { [$0.screen] + $0.back + $0.ahead })
@@ -376,22 +381,66 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     }
     func selected(_ t: Leaf, first: Bool) { shown(t.screen) }
     func closed(_ t: Leaf) {}
-    func title(_ s: Screen) -> String { switch s { case .playlist(let id): playlist(id)?.title ?? ""; case .search(let q), .library(let q): q; case .artist(let a): a.name; case .disc(let d): d.title; case .home: "Home"; case .albums: "Albums"; case .artists: "Artists"; case .nowhere: "" } }
+    func title(_ s: Screen) -> String { switch s { case .playlist(let id): playlist(id)?.title ?? ""; case .search(let q), .library(let q): q; case .artist(let a): a.name.isEmpty ? sheets[a.id ?? ""]?.page?.artist.name ?? "" : a.name; case .disc(let d): d.title.isEmpty ? sleeves[d]?.page?.disc.title ?? "" : d.title; case .downloads: "Downloads"; case .home: "Home"; case .albums: "Albums"; case .artists: "Artists"; case .nowhere: "" } }
     func name(_ t: Leaf) -> String { if t.screen == .nowhere, !people.isEmpty { return "New Tab" }; return title(t.screen).isEmpty ? t.name : title(t.screen) }
     func sounds(_ t: Leaf) -> Bool { player.playing && player.source != nil && player.source == source(t.screen) }
     @ObservationIgnored private var hush = false
     private func quiet(_ q: String) { hush = true; query = q; hush = false }        // the field follows the screen, not the other way round
     /// Esc in the field: the words are taken back, and the screen from before them comes back.
     func unask() { query = ""; reach = .all }
-    /// What the search fields are named by; what a new tab begins with; what stands in a tab's own field: the words of a search. A link is not opened here.
+    /// What the search fields are named by; what a new tab begins with; what stands in a tab's own field: the words of a search.
     static let site = "YouTube Music"
     var person: String? { get { nil } set {} }
     /// Home, unless it is taken out of the sidebar: then an empty sheet.
     var fresh: Screen { active.flatMap { hidden.contains($0.id + " home") ? nil : .home($0) } ?? .nowhere }
     func typed(_ s: Screen) -> String { switch s { case .search(let q), .library(let q): q; default: "" } }
-    func search(_ words: String) { query = words }
+    func search(_ words: String) { if !enter(words) { query = words } }
     /// What is shown, named for the field that can look through it; nil: there is nothing to sift.
-    var place: String? { switch screen { case .playlist, .albums, .artists, .disc: title(screen); default: nil } }
+    var place: String? { switch screen { case .playlist, .albums, .artists, .disc, .downloads: title(screen); default: nil } }
+
+    // MARK: links
+
+    @ObservationIgnored private var typed = 0           // how long the words in the field were: a paste comes all at once
+    enum Link { case song(String), at(Screen) }
+    /// What an address of YouTube Music leads to; nil: it is none, or of a kind not shown here.
+    static func meant(_ u: URL) -> Link? {
+        guard u.host()?.lowercased() == "music.youtube.com", let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
+        let part = u.pathComponents.dropFirst(), end = part.dropFirst().first ?? ""
+        func value(_ n: String) -> String? { c.queryItems?.first { $0.name == n }?.value.flatMap { $0.isEmpty ? nil : $0 } }
+        func page(_ id: String) -> Screen? { id.hasPrefix("UC") ? .artist(Artist(name: "", id: id)) : id.hasPrefix("MPRE") || id.hasPrefix("VL") ? .disc(Disc(id: id, title: "")) : nil }
+        switch part.first ?? "" {
+        case "watch": return value("v").flatMap { $0.wholeMatch(of: /[A-Za-z0-9_-]{11}/) == nil ? nil : .song($0) }
+        case "playlist": return value("list").map { .at(.disc(Disc(id: "VL" + $0, title: ""))) }
+        case "channel", "browse": return page(end).map(Link.at)
+        case "search": return value("q").map { .at(.search($0)) }
+        default: return nil
+        }
+    }
+    /// What stands in the field is a link: it is opened, and the field is empty again.
+    @discardableResult func enter(_ s: String) -> Bool {
+        let q = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.contains(" "), q.contains("music.youtube.com/"), let u = URL(string: q.hasPrefix("http") ? q : "https://" + q), Self.meant(u) != nil else { return false }
+        quiet(""); typed = 0; arrive(u, own: false); return true
+    }
+    /// `own`: in a tab of its own, as whatever comes from another app. A song has no page: its album is opened with the song marked in it, and nothing begins
+    /// to play by itself; one that is on no album plays, for there is nothing to show.
+    @discardableResult func arrive(_ u: URL, own: Bool) -> Bool {
+        guard let l = Self.meant(u) else { return false }
+        func go(_ s: Screen) { let s = proper(s); if own { whole = nil; select(nav.aside(s, name: title(s))) } else { open(s) } }
+        switch l {
+        case .at(let s): go(s)
+        case .song(let v):
+            Task {
+                do {
+                    let t = try await YouTube.shared.song(v)
+                    guard let id = t.albumID else { player.play(t, from: [t], .search("")); return }
+                    let d = Disc(id: id, title: t.album ?? "", art: t.art); go(.disc(d)); await sleeves[d]?.work?.value
+                    if screen == .disc(d), let x = songs(d).first(where: { $0.video == v }) ?? songs(d).first(where: { $0.title == t.title }) { picked = [x.id] }
+                } catch { tell(error.localizedDescription) }
+            }
+        }
+        return true
+    }
 
     // MARK: the whole screen, the keys
 
@@ -402,9 +451,13 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     func endWhole() { whole = nil }
     var canPickAll: Bool { whole == nil && !shown.isEmpty }
     func pickAll() { picked = Set(shown.map(\.id)) }
-    var canRemovePicked: Bool { if case .playlist(let id) = screen { whole == nil && !picked.isEmpty && playlist(id)?.takes == true } else { false } }
+    var canRemovePicked: Bool { if screen == .downloads { whole == nil && !picked.isEmpty } else if case .playlist(let id) = screen { whole == nil && !picked.isEmpty && playlist(id)?.takes == true } else { false } }
     /// Of what is seen: a song marked and then hidden by the words in the field stays.
-    func removePicked() { if case .playlist(let id) = screen, canRemovePicked { remove(picked.intersection(shown.map(\.id)), from: id) } }
+    func removePicked() {
+        if screen == .downloads, canRemovePicked { let l = Set(shown.filter { picked.contains($0.id) }.map(\.video)); picked = []; Shelf.shared.remove(l, undo); return }
+        if case .playlist(let id) = screen, canRemovePicked { remove(picked.intersection(shown.map(\.id)), from: id) }
+    }
+    func know() { Shelf.shared.know(playlists.flatMap(\.tracks) + laidPages.flatMap(\.songs)) }
 
     private func part(_ l: [Track], _ s: Sheet, _ a: Artist) { s.page?.songs = facts.fill(l.map { var t = $0; t.entry = nil; return t }); player.follow(songs(a), .artist(a.id ?? a.name)) }
     private func load(_ a: Artist) {
@@ -427,8 +480,11 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         }
     }
     private func look() {
+        let long = query.count - typed; typed = query.count
         guard !hush else { return }
-        let q = query.trimmingCharacters(in: .whitespaces)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A link pasted is opened at once; one typed letter by letter, on Return.
+        if long > 8, enter(q) { return }
         if reach == .here, place != nil { sift = q.split(separator: " ").map(String.init); return }
         let on = switch screen { case .search, .library: true; default: false }
         if q.isEmpty { if on { if back.isEmpty { nav.put(fresh) } else { goBack() } }; return }
@@ -459,12 +515,12 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
                 if near {
                     let a = Set(f.artists.map(\.artist.id)), d = Set(f.discs)
                     f.artists += r.artists.filter { !a.contains($0.artist.id) }; f.discs += r.discs.filter { !d.contains($0) }
-                } else { f.artists = r.artists; f.discs = r.discs }
+                } else { f.artists = r.artists; f.discs = r.discs; f.lists = r.lists }
                 f.songs = own + facts.fill(r.songs.filter { !seen.contains($0.video) }); f.searching = false
                 Task { try? await Task.sleep(for: .seconds(3)); if screen == s { player.journal.note("search", ["words": q]) } }      // what was looked for, not every letter on the way
                 await facts.years(f.songs) { [self] in if !Task.isCancelled { f.songs = facts.fill(f.songs) } }
             }
-            catch is CancellationError {} catch { if !Task.isCancelled { if !near { f.artists = []; f.discs = [] }; f.searching = false; f.fault = error.localizedDescription } }
+            catch is CancellationError {} catch { if !Task.isCancelled { if !near { f.artists = []; f.discs = []; f.lists = [] }; f.searching = false; f.fault = error.localizedDescription } }
         }
     }
     /// The page of an album or a playlist of others whose songs are on the disk is kept beside them.
@@ -472,11 +528,10 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     private static func shelved(_ d: Disc) -> DiscPage? { (try? Data(contentsOf: pages.appending(path: d.id + ".json"))).flatMap { try? JSONDecoder().decode(DiscPage.self, from: $0) } }
     /// The albums that lie on the disk, saved to the library or not: the search in it finds them.
     private func laidBy() -> [Disc] {
-        if let paged { return paged }
-        let l = ((try? FileManager.default.contentsOfDirectory(at: Self.pages, includingPropertiesForKeys: nil)) ?? []).compactMap { u in (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(DiscPage.self, from: $0) }?.disc }
-        paged = l; return l
+        laidPages.filter { p in keeps(p.disc) || p.songs.contains { Shelf.shared.have[$0.video] != nil } }.map { p in var d = p.disc; if d.sub.isEmpty { d.sub = p.artists.map(\.name).joined(separator: ", ") }; return d }
     }
-    @ObservationIgnored private var paged: [Disc]?
+    private var laidPages: [DiscPage] { if let paged { return paged }; let l = ((try? FileManager.default.contentsOfDirectory(at: Self.pages, includingPropertiesForKeys: nil)) ?? []).compactMap { u in (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(DiscPage.self, from: $0) } }; paged = l; return l }
+    @ObservationIgnored private var paged: [DiscPage]?
     private func put(_ p: DiscPage, _ d: Disc) {
         paged = nil; try? FileManager.default.createDirectory(at: Self.pages, withIntermediateDirectories: true)
         try? JSONEncoder().encode(p).write(to: Self.pages.appending(path: d.id + ".json"), options: .atomic)
@@ -522,7 +577,8 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         guard let t = player.mark?.0 else { return }
         switch player.source {
         case .playlist(let id)?: open(.playlist(id)); picked = [t.id]; reveal = t.id
-        case .disc(let id)?: if let d = sleeves.keys.first(where: { $0.id == id }) { open(.disc(d)); picked = [t.id] }
+        case .disc(let id)?: open(.disc(sleeves.keys.first { $0.id == id } ?? Disc(id: id, title: ""))); picked = [t.id]
+        case .files?: open(.downloads); picked = [t.id]
         default: break
         }
     }
@@ -848,11 +904,11 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     // MARK: links
 
     func address(_ s: Screen) -> String? {
-        switch s { case .playlist(let id): "https://music.youtube.com/playlist?list=\(Playlist.real(id))"; case .artist(let a): a.id.map { "https://music.youtube.com/channel/\($0)" }; case .disc(let d): d.isAlbum ? "https://music.youtube.com/\(d.list.map { "playlist?list=\($0)" } ?? "browse/\(d.id)")" : "https://music.youtube.com/playlist?list=\(d.id.dropFirst(2))"; case .home: "https://music.youtube.com"; case .albums: "https://music.youtube.com/library/albums"; case .artists: "https://music.youtube.com/library/artists"; case .search(let q), .library(let q): URL(string: "https://music.youtube.com/search")?.appending(queryItems: [URLQueryItem(name: "q", value: q)]).absoluteString; case .nowhere: nil }
+        switch s { case .playlist(let id): "https://music.youtube.com/playlist?list=\(Playlist.real(id))"; case .artist(let a): a.id.map { "https://music.youtube.com/channel/\($0)" }; case .disc(let d): d.isAlbum ? "https://music.youtube.com/\(d.list.map { "playlist?list=\($0)" } ?? "browse/\(d.id)")" : "https://music.youtube.com/playlist?list=\(d.id.dropFirst(2))"; case .home: "https://music.youtube.com"; case .albums: "https://music.youtube.com/library/albums"; case .artists: "https://music.youtube.com/library/artists"; case .search(let q), .library(let q): URL(string: "https://music.youtube.com/search")?.appending(queryItems: [URLQueryItem(name: "q", value: q)]).absoluteString; case .nowhere, .downloads: nil }
     }
     func address(_ u: URL) -> String { u.absoluteString }
-    func follow(_ u: URL, aside: Bool) { if ["http", "https", "mailto"].contains(u.scheme?.lowercased()) { NSWorkspace.shared.open(u) } }
-    func leads(_ u: URL) -> Bool { false }
+    func follow(_ u: URL, aside: Bool) { if Self.meant(u) != nil { arrive(u, own: aside) } else if ["http", "https", "mailto"].contains(u.scheme?.lowercased()) { NSWorkspace.shared.open(u) } }
+    func leads(_ u: URL) -> Bool { Self.meant(u) != nil }
 
     func copy(_ songs: [Track]) { put(songs.map { "https://music.youtube.com/watch?v=\($0.video)" }) }
     private func put(_ s: [String]) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s.joined(separator: "\n"), forType: .string) }

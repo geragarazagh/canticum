@@ -24,6 +24,15 @@ struct Sidebar: View {
                 if lib.naming == "", lib.active == p { HStack(spacing: 10) { Cover(url: nil, side: y(28)); NameField(was: "") }.padding(.vertical, 3) }
             }
         }
+        // The Mac's own, no account's, as in Vidimus.
+        if !Shelf.shared.have.isEmpty {
+            Section {
+                HStack(spacing: y(7)) {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(.tint).frame(width: y(18)); Text("Downloads").lineLimit(1); Spacer(minLength: 0)
+                    if lib.player.source == .files { Speaker2() }
+                }.font(.system(size: y(13))).padding(.vertical, max(0, y(13) - 13)).contentShape(.rect).onHover { lib.nav.point(.screen(.downloads, "Downloads"), $0) }.badge(Text("\(Shelf.shared.have.count)")).tag(Screen.downloads)
+            }
+        }
     }
 }
 private struct SpotRow: View {

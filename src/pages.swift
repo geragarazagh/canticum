@@ -175,7 +175,7 @@ private struct SaveTool: View {
     var body: some View {
         let shelf = Shelf.shared, s = shelf.state(songs), n = KeepSign.name(s, done: "Show in Finder")
         Button { switch s { case .no: asked(); shelf.want(shelf.missing(songs)); case .on: shelf.cancel(songs); case .stopped: shelf.go(); case .yes: NSWorkspace.shared.activateFileViewerSelecting(songs.compactMap { shelf.file($0.video)?.url }) } } label: { KeepSign(state: s).foregroundStyle(.secondary).frame(width: z(34), height: z(34)).contentShape(.rect) }
-            .buttonStyle(.plain).hand().help(n).accessibilityLabel(n)
+            .buttonStyle(.plain).hand().help(n).accessibilityLabel(n).contextMenu { FileItems(songs: songs) }
     }
 }
 

@@ -532,12 +532,20 @@ actor YouTube {
         return Lyrics(lines: w.components(separatedBy: .newlines).map { .init(text: $0) }, source: s["footer"].text)
     }
 
-    struct Found: Sendable { var artists: [ArtistPage] = [], discs: [Disc] = [], songs: [Track] = [] }
+    struct Found: Sendable { var artists: [ArtistPage] = [], discs: [Disc] = [], songs: [Track] = [], lists: [Disc] = [] }
     func search(_ q: String) async throws -> Found {
-        // The numbers are the site's own filters «Artists», «Albums» and «Songs».
-        func rows(_ kind: String) async throws -> [J] { try await music("search", ["query": q, "params": "EgWKAQI\(kind)AWoMEA4QChADEAQQCRAF"]).all("musicShelfRenderer").first?["contents"].array.map { $0["musicResponsiveListItemRenderer"] } ?? [] }
-        async let a = rows("g"), d = rows("Y"), s = rows("I")
-        return Found(artists: try await a.compactMap(face), discs: try await d.compactMap(disc), songs: try await s.compactMap(track))
+        // The numbers are the site's own filters «Artists», «Albums» and «Songs», then «Community playlists» and «Featured playlists».
+        func rows(_ kind: String) async throws -> [J] { try await music("search", ["query": q, "params": kind.count == 1 ? "EgWKAQI\(kind)AWoMEA4QChADEAQQCRAF" : "EgeKAQQoA\(kind)BagwQDhAKEAMQBRAJEAQ%3D"]).all("musicShelfRenderer").first?["contents"].array.map { $0["musicResponsiveListItemRenderer"] } ?? [] }
+        async let a = rows("g"), d = rows("Y"), s = rows("I"), c = rows("EA"), y = rows("Dg")
+        return Found(artists: try await a.compactMap(face), discs: try await d.compactMap(disc), songs: try await s.compactMap(track), lists: ((try? await c) ?? []).compactMap(deck) + ((try? await y) ?? []).compactMap(deck))
+    }
+    /// A song by its number alone, as the site puts it into its queue.
+    func song(_ video: String) async throws -> Track {
+        guard let r = try await music("music/get_queue", ["videoIds": [video]]).all("playlistPanelVideoRenderer").first else { throw Fault.refused("YouTube Music does not have this song.") }
+        // «artist, artist • album • year»
+        let line = r["longBylineText"].runs, who = Array(line.prefix { $0["text"].string != " • " }), album = line.first { $0["navigationEndpoint"]["browseEndpoint"]["browseId"].string?.hasPrefix("MPRE") == true }
+        return Track(video: video, title: r["title"].text, artists: names(who).filter { !$0.name.isEmpty }, seconds: r["lengthText"].text.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }, art: art(r["thumbnail"]),
+                     album: album?["text"].string, albumID: album?["navigationEndpoint"]["browseEndpoint"]["browseId"].string)
     }
     /// The same in what the account has saved.
     func search(_ q: String, in who: Person) async throws -> Found {
@@ -644,6 +652,11 @@ actor YouTube {
         return id.hasPrefix("UC") ? ArtistPage(artist: Artist(name: column(r, 0).text, id: id), art: art(r["thumbnail"]), songs: []) : nil
     }
     private func star(_ r: J) -> Star? { face(r).map { Star(artist: $0.artist, art: $0.art, sub: column(r, 1).text.replacing(#/^Artist • /#, with: "")) } }
+    /// A playlist among what was found: anybody's, his own too once it is public.
+    private func deck(_ r: J) -> Disc? {
+        guard let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].string, id.hasPrefix("VL") else { return nil }
+        return Disc(id: id, title: column(r, 0).text, sub: column(r, 1).text.replacing(#/^Playlist • /#, with: ""), art: art(r["thumbnail"]), list: String(id.dropFirst(2)))
+    }
     private func disc(_ r: J) -> Disc? {
         guard let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].string, id.hasPrefix("MPRE") else { return nil }
         return Disc(id: id, title: column(r, 0).text, sub: column(r, 1).text, art: art(r["thumbnail"]), list: r.all("playlistId").compactMap(\.string).first { $0.hasPrefix("OLAK") })

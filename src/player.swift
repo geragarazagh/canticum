@@ -5,7 +5,7 @@ import Network
 import Observation
 
 /// Where the playing songs came from: the list that is then followed.
-enum Source: Codable, Hashable { case playlist(String), search(String), artist(String), disc(String), row(String); var isSearch: Bool { if case .search = self { true } else { false } } }
+enum Source: Codable, Hashable { case playlist(String), search(String), artist(String), disc(String), row(String), files; var isSearch: Bool { if case .search = self { true } else { false } } }
 /// What comes when a song or its list has ended.
 enum Again: String, CaseIterable { case off, all, one }
 
@@ -182,7 +182,7 @@ struct Rounds: Codable, Sendable {
     @ObservationIgnored private var found: Source?                      // the search the song beside the order came from; none: it came by «Play Next»
     @ObservationIgnored var rounds = Rounds()
     @ObservationIgnored private var counted = false                     // the present song is already among those that sounded
-    private var round: String? { switch source { case .playlist(let id), .artist(let id), .disc(let id): id; default: nil } }
+    private var round: String? { switch source { case .playlist(let id), .artist(let id), .disc(let id): id; case .files: "files"; default: nil } }
     private var pale: Set<String> { Set(refused.keys) }
     /// How many songs of the playing list this round still owes.
     var left: Int { rounds.left(list, round).count }
@@ -406,10 +406,11 @@ struct Rounds: Codable, Sendable {
     func start(_ on: Bool, _ a: Again) { shuffle = on; again = a }           // as it was at the last launch
     /// The song of the last launch, at its place, silent until asked.
     /// What was queued by hand, for the next launch: only what still stands apart from the list.
-    var kept: [Track] { queued + (byHand ? ahead.filter { added.contains($0.id) } : []) }
+    var kept: [Track] { (current.map { c in list.contains { $0.id == c.id } ? [] : [c] } ?? []) + queued + (byHand ? ahead.filter { added.contains($0.id) } : []) }
     var laidOut: [Track] { list }
     func restore(_ t: Track, _ songs: [Track], _ from: Source, at s: Double, queue q: [Track] = []) {
-        defer { if !q.isEmpty { queue(q) } }
+        // Nothing is asked of YouTube before something is pressed.
+        queued = q.filter { $0.id != t.id }; added = Set(queued.map(\.id)); out = added
         stretch.from = s; source = from; list = songs; current = t; place.length = Double(t.seconds); place.seconds = min(s, place.length)
         order = shuffle ? rounds.order(songs, round, first: t) : songs; at = shuffle ? 0 : songs.firstIndex { $0.id == t.id } ?? 0
         turned?(t)
@@ -541,7 +542,7 @@ struct Rounds: Codable, Sendable {
             if way != 0, misses < 3, playing { if way > 0 { next(byItself: true); return } else if back() { return } }
         }
         // No line: on to the next song that lies on the disk. With none there it waits for the line, as before.
-        if case Fault.offline = e, way > 0, playing, queued.isEmpty, let i = order.indices.first(where: { $0 > at && Shelf.shared.file(order[$0].video) != nil }) { aside = false; at = i; begin(order[i], why: ("end", "itself")); return }
+        if case Fault.offline = e, way > 0, playing, place.seconds < 1, queued.isEmpty, let i = order.indices.first(where: { $0 > at && Shelf.shared.file(order[$0].video) != nil }) { aside = false; at = i; begin(order[i], why: ("offline", "itself")); return }
         if case Fault.offline = e { cutOff = playing ? .now : nil }
         fault = why; playing = false; stir(); tell(); journal.act("fault", at: place.seconds, note: why, byHand: false); journal.paused(at: place.seconds)
         if let f = e as? Fault, f.grave { trouble = Trouble(f, t) }

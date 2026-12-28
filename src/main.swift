@@ -92,6 +92,8 @@ struct Root: View {
         }
         return .terminateLater
     }
+    /// Links of YouTube Music from other apps.
+    func application(_: NSApplication, open urls: [URL]) { for u in urls { if !lib.arrive(u, own: true) { lib.notice = "Canticum cannot open this link." } }; NSApp.activate() }
     // What was added on a phone is seen on coming back, not oftener than once a minute.
     func applicationDidBecomeActive(_: Notification) { Updates.appOpened(); Shelf.shared.look(); if lib.refreshed < .now - 60 { lib.refresh() } }
 
@@ -147,7 +149,7 @@ struct Root: View {
         case #selector(sift): return !lib.isWhole && lib.place != nil
         case #selector(signOut): return lib.active != nil
         case #selector(showHide(_:)): return true
-        case #selector(current): switch player.source { case .playlist?, .disc?: return player.current != nil; default: return false }
+        case #selector(current): switch player.source { case .playlist?, .disc?, .files?: return player.current != nil; default: return false }
         case #selector(openSong): return player.current != nil && lib.whole != .song
         case #selector(downloadAll): return lib.playlists.contains { $0.mine && Shelf.shared.state($0.tracks) == .no }
         case #selector(download): return list.map { Shelf.shared.state($0.tracks) == .no } ?? false

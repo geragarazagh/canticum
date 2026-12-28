@@ -90,6 +90,8 @@ struct Trouble: Equatable { var title: String, text: String, report: String, sig
     func play() {
         wanted = true
         guard let player, player.currentItem?.status == .readyToPlay else { return }
+        // Chosen by hand it is as loud as it should be; one gone on with after a pause keeps coming round.
+        if player.currentTime().seconds < 0.1, lean != nil { ease?.cancel(); lean = nil; player.volume = gain * loud }
         player.playImmediately(atRate: 1)
         player.automaticallyWaitsToMinimizeStalling = true
     }
@@ -104,7 +106,7 @@ struct Trouble: Equatable { var title: String, text: String, report: String, sig
         guard ends == nil, measured == nil, misses < 3, player?.currentItem?.status == .readyToPlay else { return }
         measured = Task { [weak self, track, filed, sound] in
             let e: Ends? = if filed { if let u = Shelf.shared.file(track.video)?.url { await Task.detached { Seam.ends(u) }.value } else { nil } } else if let sound { await Seam.ends(sound) } else { nil }
-            guard let self else { return }; ends = e; measured = nil; if e == nil { misses += 1 }          // the line may be back in a moment
+            guard let self else { return }; if let e { ends = e } else if ends == nil { misses += 1; try? await Task.sleep(for: .seconds(2)) }; measured = nil          // the line may be back in a moment
         }
     }
     /// Known already from another player of the same song.
@@ -114,7 +116,7 @@ struct Trouble: Equatable { var title: String, text: String, report: String, sig
     func lean(on d: Deck) { lean = d.lean ?? d.gain; player?.volume = (lean ?? gain) * loud }
     private var lean: Float?, ease: Task<Void, Never>?
     private func comeRound() {
-        guard let from = lean, from > 0, gain > 0 else { return }
+        ease?.cancel(); guard let from = lean, from > 0, gain > 0, abs(from - gain) > 0.001 else { lean = nil; player?.volume = gain * loud; return }
         ease = Task { [weak self] in
             for n in 1...100 { try? await Task.sleep(for: .milliseconds(100)); guard !Task.isCancelled, let self else { return }; lean = n == 100 ? nil : from * pow(gain / from, Float(n) / 100); player?.volume = (lean ?? gain) * loud }
         }
@@ -277,7 +279,7 @@ struct Rounds: Codable, Sendable {
     }
     /// Asked five times a second. The ends of both songs are looked at in its last 25 seconds, for a stream they are fetched; the last seconds of this one set the other.
     private func seam(_ now: Double) {
-        guard playing, armed == nil, arming == nil, fading == 1, place.length - now < 25, let d = deck, let t = following() else { return }
+        guard playing, armed == nil, arming == nil, fading == 1, place.length > 0, place.length - now < 25, let d = deck, let t = following() else { return }
         let n: Deck
         if t.id == current?.id {
             if let x = twin, x.track.id != t.id || x.until <= .now { x.drop(); twin = nil }
@@ -529,7 +531,7 @@ struct Rounds: Codable, Sendable {
     /// A song added a moment ago got its place id from YouTube: the same song under its new name.
     func rename(_ old: String, _ new: String) {
         if current?.id == old { current?.entry = new }
-        if armed?.id == old { disarm() }          // it is set anew under its new name
+        if let a = armed, a.id == old { armed?.id = new } else if arming != nil { disarm() }
         for i in order.indices where order[i].id == old { order[i].entry = new }
         for i in list.indices where list[i].id == old { list[i].entry = new }
         for i in queued.indices where queued[i].id == old { queued[i].entry = new }

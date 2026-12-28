@@ -301,7 +301,7 @@ actor YouTube {
     private static func signed(_ p: Person, _ origin: String) throws -> [String: String] {
         guard let c = Session.read(p) else { throw Fault.signedOut(p) }
         let now = Int(Date.now.timeIntervalSince1970), sid = c["__Secure-3PAPISID"]!
-        return ["Cookie": c.map { "\($0)=\($1)" }.joined(separator: "; "), "X-Goog-AuthUser": "0", "Origin": origin, "X-Origin": origin, "Authorization": "SAPISIDHASH \(now)_\(sha1("\(now) \(sid) \(origin)"))"]
+        return ["Cookie": c.map { "\($0)=\($1)" }.joined(separator: "; "), "X-Goog-AuthUser": "0", "Origin": origin, "X-Origin": origin, "Authorization": "SAPISIDHASH \(now)_\(sha1("\(now) \(sid) \(origin)"))"].merging(p.page) { $1 }
     }
     private func music(_ end: String, _ body: [String: Any], who: Person? = nil, change: Bool = false, hl: String = "en") async throws -> J {
 #if CHECK
@@ -338,6 +338,14 @@ actor YouTube {
         guard let h = try await music("account/account_menu", [:], who: who).all("activeAccountHeaderRenderer").first else { throw Fault.signedOut(who) }
         let n = h["channelHandle"].text, name = h["accountName"].text
         return Person.Card(id: who.id, name: name, handle: n.isEmpty ? name : n, face: art(h["accountPhoto"])?.replacing(#/=s[0-9]+/#, with: "=s176"))
+    }
+
+    /// The channels of a Google account: its own and those it runs, each with the number that goes with every request (its own has none).
+    func channels(_ who: Person) async throws -> [Person.Card] {
+        try await music("account/accounts_list", ["requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER", "callCircumstance": "SWITCHING_USERS_FULL"], who: who).all("accountItemRenderer").filter { $0["isDisabled"].v as? Bool != true }.map { i in
+            let n = i["channelHandle"].text, name = i["accountName"].text
+            return Person.Card(id: "", name: name, handle: n.isEmpty ? name : n, face: art(i["accountPhoto"])?.replacing(#/=s[0-9]+/#, with: "=s176"), page: i.all("pageIdToken").first?["pageId"].string)
+        }
     }
 
     // MARK: what is known about a song: its release and how often it is played

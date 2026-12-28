@@ -713,9 +713,9 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     /// The sound is asked for in the name of the one whose list it is.
     private func speak() { let p = active; Task { await YouTube.shared.speak(as: p) } }
     func signIn(_ p: Person?) {
-        SignIn.show(p) { [weak self] p in
-            guard let self else { return }
-            people = Person.cards; signed.insert(p); told = []
+        SignIn.show(p) { [weak self] all in
+            guard let self, let p = all.first else { return }
+            people = Person.cards; signed.formUnion(all); told = []
             Task { await YouTube.shared.renew(); self.hand(to: p); self.refreshing?.cancel(); await self.refreshing?.value; self.again() }
         }
     }

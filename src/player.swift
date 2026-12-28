@@ -46,7 +46,7 @@ struct Trouble: Equatable { var title: String, text: String, report: String, sig
     private var hand: Hand?
     private(set) var kbps = 0
     private var gain: Float = 1             // to YouTube's even loudness
-    var loud: Float { didSet { player?.volume = gain * loud } }
+    var loud: Float { didSet { player?.volume = (lean ?? gain) * loud } }
 
     init(_ t: Track, fresh: Bool = false, loud l: Float = 1) {
         track = t; loud = l
@@ -61,7 +61,7 @@ struct Trouble: Equatable { var title: String, text: String, report: String, sig
                     guard let self, !Task.isCancelled else { return }
                     let asset = AVURLAsset(url: s.url)
                     if let l = s.list { hand = Hand(l); asset.resourceLoader.setDelegate(hand, queue: .main) }
-                    kbps = s.kbps; until = s.until; gain = s.gain
+                    kbps = s.kbps; until = s.until; gain = s.gain; sound = s
                     item = AVPlayerItem(asset: asset); item.preferredForwardBufferDuration = 15
                 }
                 guard let self, !Task.isCancelled else { return }
@@ -99,16 +99,28 @@ struct Trouble: Equatable { var title: String, text: String, report: String, sig
     // stream alike). Begun by the news that the other has ended it came a tenth of a second late.
 
     private(set) var ends: Ends?
-    private var measured: Task<Void, Never>?
+    private var measured: Task<Void, Never>?, misses = 0, sound: YouTube.Sound?
     func measure() {
-        guard measured == nil, player?.currentItem?.status == .readyToPlay else { return }
-        measured = Task { [weak self, track, filed] in
-            let e: Ends? = if filed { if let u = Shelf.shared.file(track.video)?.url { await Task.detached { Seam.ends(u) }.value } else { nil } } else if let s = try? await YouTube.shared.sound(track.video) { await Seam.ends(s) } else { nil }
-            self?.ends = e
+        guard ends == nil, measured == nil, misses < 3, player?.currentItem?.status == .readyToPlay else { return }
+        measured = Task { [weak self, track, filed, sound] in
+            let e: Ends? = if filed { if let u = Shelf.shared.file(track.video)?.url { await Task.detached { Seam.ends(u) }.value } else { nil } } else if let sound { await Seam.ends(sound) } else { nil }
+            guard let self else { return }; ends = e; measured = nil; if e == nil { misses += 1 }          // the line may be back in a moment
         }
     }
-    /// Songs of one album are as loud to one another as the musician made them: evened out each by itself, the music would leap at the seam.
-    func asLoud(as d: Deck) { gain = d.gain; player?.volume = gain * loud }
+    /// Known already from another player of the same song.
+    func take(_ e: Ends?) { if ends == nil { ends = e } }
+    /// Each song is evened out by itself, and between two songs of one album that run into one another the music would leap: the second begins as loud as the
+    /// first and comes to its own loudness over ten seconds, which is not heard.
+    func lean(on d: Deck) { lean = d.lean ?? d.gain; player?.volume = (lean ?? gain) * loud }
+    private var lean: Float?, ease: Task<Void, Never>?
+    private func comeRound() {
+        guard let from = lean, from > 0, gain > 0 else { return }
+        ease = Task { [weak self] in
+            for n in 1...100 { try? await Task.sleep(for: .milliseconds(100)); guard !Task.isCancelled, let self else { return }; lean = n == 100 ? nil : from * pow(gain / from, Float(n) / 100); player?.volume = (lean ?? gain) * loud }
+        }
+    }
+    /// It does sound, as it was set to.
+    var runs: Bool { player.map { $0.rate == 1 && $0.currentItem?.status == .readyToPlay && $0.error == nil } ?? false }
     /// Set to begin when `d` comes to its last sound; the moment by the Mac's clock, or nil: it cannot be done in time.
     func follow(_ d: Deck) async -> Double? {
         guard let p = player, p.currentItem?.status == .readyToPlay, let head = ends?.head, let tail = d.ends?.tail else { return nil }
@@ -120,9 +132,9 @@ struct Trouble: Equatable { var title: String, text: String, report: String, sig
     }
     static var now: Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
     /// It has begun by itself and goes on as any other.
-    func goOn() { wanted = true; player?.automaticallyWaitsToMinimizeStalling = true }
-    func unfollow() { wanted = false; player?.cancelPendingPrerolls(); player?.pause(); player?.seek(to: .zero) }
-    func drop() { job?.cancel(); measured?.cancel(); watch = nil; pulse = nil; failed = nil; stirred = nil; player?.pause(); player?.replaceCurrentItem(with: nil); player = nil }
+    func goOn() { wanted = true; player?.automaticallyWaitsToMinimizeStalling = true; comeRound() }
+    func unfollow() { wanted = false; ease?.cancel(); lean = nil; player?.volume = gain * loud; player?.cancelPendingPrerolls(); player?.pause(); player?.seek(to: .zero) }
+    func drop() { job?.cancel(); measured?.cancel(); ease?.cancel(); watch = nil; pulse = nil; failed = nil; stirred = nil; player?.pause(); player?.replaceCurrentItem(with: nil); player = nil }
 }
 
 /// Hands the player the list of pieces we wrote ourselves, as if it were a file; the pieces it fetches from YouTube itself.
@@ -263,14 +275,17 @@ struct Rounds: Codable, Sendable {
         if let n = order.indices.first(where: { $0 > at && refused[order[$0].video] == nil }) { return order[n] }
         return again == .all && counted ? anew()?.first { refused[$0.video] == nil } : nil
     }
-    /// Asked five times a second. The ends of both songs are looked at in good time; the last seconds of this one set the other.
+    /// Asked five times a second. The ends of both songs are looked at in its last 25 seconds, for a stream they are fetched; the last seconds of this one set the other.
     private func seam(_ now: Double) {
-        guard playing, armed == nil, arming == nil, fading == 1, now > 3 || place.length < 15, let d = deck, let t = following() else { return }
+        guard playing, armed == nil, arming == nil, fading == 1, place.length - now < 25, let d = deck, let t = following() else { return }
         let n: Deck
-        if t.id == current?.id { if twin == nil { twin = Deck(t, loud: muted ? 0 : volume) }; n = twin! } else { guard let x = decks[t.id] else { return }; n = x }
+        if t.id == current?.id {
+            if let x = twin, x.track.id != t.id || x.until <= .now { x.drop(); twin = nil }
+            if twin == nil { twin = Deck(t, loud: muted ? 0 : volume) }; n = twin!; n.take(d.ends)
+        } else { guard let x = decks[t.id] else { return }; n = x }
         d.measure(); n.measure()
         guard let end = d.ends?.tail, n.ends != nil, n.until > .now, case let left = end - now, left < 2.5, left > 0.4 else { return }
-        if let a = d.track.albumID, a == n.track.albumID { n.asLoud(as: d) }
+        if !shuffle, t.id != current?.id, let a = d.track.albumID, a == n.track.albumID { n.lean(on: d) }
         arming = Task { [weak self] in
             let at = await n.follow(d)
             guard let self else { return }
@@ -514,6 +529,7 @@ struct Rounds: Codable, Sendable {
     /// A song added a moment ago got its place id from YouTube: the same song under its new name.
     func rename(_ old: String, _ new: String) {
         if current?.id == old { current?.entry = new }
+        if armed?.id == old { disarm() }          // it is set anew under its new name
         for i in order.indices where order[i].id == old { order[i].entry = new }
         for i in list.indices where list[i].id == old { list[i].entry = new }
         for i in queued.indices where queued[i].id == old { queued[i].entry = new }
@@ -535,7 +551,7 @@ struct Rounds: Codable, Sendable {
     private func begin(_ t: Track, fresh: Bool = false, at start: Double = 0, silent: Bool = false, why: (ended: String, began: String)? = nil) {
         if let why { journal.end(why.ended, at: why.ended == "end" ? place.length : place.seconds); closeStretch(at: place.seconds); tellHeard(); stretch = (start, 0, false, []) }
         // Set beforehand, it sounds already: nothing of it is touched.
-        let begun = armed.flatMap { a in a.id == t.id && why?.ended == "end" && start == 0 && !silent && !hush && Deck.now > a.at - 0.01 ? a.deck : nil }
+        let begun = armed.flatMap { a in a.id == t.id && why?.ended == "end" && start == 0 && !silent && !hush && Deck.now > a.at - 0.01 && a.deck.runs ? a.deck : nil }
         if begun == nil { disarm() }; armed = nil
         let hushed = hush, silent = silent || hush; hush = false; if let why, why.ended != "end" { stay() }      // the next song by itself wakes nobody up
         deck?.pause(); untick()
@@ -559,7 +575,11 @@ struct Rounds: Codable, Sendable {
     private func closeStretch(at s: Double) { if s - stretch.from > 1, counted || stretch.told { stretch.kept.append((stretch.from, s)); stretch.sum += s - stretch.from }; stretch.from = s }
     /// Half a minute of it counts as listened to; less is told to nobody.
     private func tellHeard() { if let c = current, stretch.told || stretch.sum >= 30 { for (a, b) in stretch.kept { heard?(c, a, b) }; if !stretch.kept.isEmpty { stretch.told = true }; stretch.kept = [] } }
-    private func stir() { let l = playing && deck?.sounds != true; if l != loading { loading = l } }
+    private func stir() {
+        // It waits for the line in its last seconds: the next song must not begin over it.
+        if let a = armed, playing, deck?.sounds == false, Deck.now < a.at - 0.02 { disarm() }
+        let l = playing && deck?.sounds != true; if l != loading { loading = l }
+    }
     private func make(_ t: Track, fresh: Bool = false) -> Deck {
         if let d = decks[t.id], d.until > .now { return d }
         decks[t.id]?.drop()
@@ -579,7 +599,7 @@ struct Rounds: Codable, Sendable {
         for (id, d) in decks where !keep.contains(id) { d.drop(); decks[id] = nil }
         let after = following()?.id
         if let a = armed, a.id != after { disarm() } else if arming != nil { disarm() }
-        if after != current.id { twin?.drop(); twin = nil }
+        if after != current.id || twin?.track.id != after { twin?.drop(); twin = nil }
         guard dead < 3 else { return }
         for t in near where t.id != current.id {
             if let a = armed, a.id == t.id { continue }          // it waits for its moment
@@ -598,7 +618,7 @@ struct Rounds: Codable, Sendable {
         let lost: Set<URLError.Code> = [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed]
         let far = [e as NSError, (e as NSError).userInfo[NSUnderlyingErrorKey] as? NSError].contains { $0?.domain == NSURLErrorDomain && lost.contains(URLError.Code(rawValue: $0?.code ?? 0)) }
         let e: Error = !(e is Fault) && !d.filed && (far || line.currentPath.status != .satisfied) ? Fault.offline : e
-        guard deck === d, let t = current else { return }                // the song may have got its real place id meanwhile
+        guard deck === d, let t = current else { return }; disarm()                // the song may have got its real place id meanwhile
         if d.filed { Task { await Shelf.shared.check(t) } }             // meanwhile it plays from YouTube
         if retried != t.id { retried = t.id; begin(t, fresh: true, at: place.seconds, silent: !playing); return }
         decks.removeValue(forKey: t.id)?.drop(); untick()

@@ -1,0 +1,53 @@
+---
+name: canticum
+description: "Drives Canticum, a YouTube Music player for Mac, via canticum-cli: plays playlists, albums and songs, steers the queue, makes and changes playlists, downloads songs, and tells what was listened to and how much. Use when the user asks to play music, change a YouTube Music playlist or get listening statistics on a Mac that has Canticum."
+license: MIT
+compatibility: "Apple silicon Mac with Canticum installed (/Applications/Canticum.app)."
+---
+
+# Canticum
+
+`canticum-cli --help` lists every command: read it before one that is not below.
+
+## Locate the CLI
+
+Use the first that exits 0:
+
+```sh
+canticum-cli --version
+/Applications/Canticum.app/Contents/MacOS/Canticum --version
+```
+
+If neither works, tell the user Canticum is not installed and stop. All commands but `stats`, `journal`, `--help` and `--version` need the app open: `open -g -a Canticum`.
+
+## Play
+
+```sh
+canticum-cli playlists            # id, number of songs, title, whose
+canticum-cli play PLAYLIST [N]    # by title or id, from its first song or the Nth
+canticum-cli toggle | next | previous | shuffle on|off | volume 0-100
+canticum-cli status               # what plays, as JSON
+```
+
+## Find and add
+
+```sh
+canticum-cli search WORDS         # YouTube Music
+canticum-cli songs                # what is on the screen: number, id, title, artist, released, plays, time
+canticum-cli add NUMBER PLAYLIST
+canticum-cli undo                 # the last change, whatever it was
+```
+
+A search takes a second: ask `songs` again if it is still empty.
+
+## What was listened to
+
+```sh
+canticum-cli stats month          # or today, week, year, 2026-12…; --json, --top N
+canticum-cli genres on            # genres in the statistics: names of songs and artists are then looked up at Apple and MusicBrainz; ask the user first
+```
+
+## Limits
+
+- `delete PLAYLIST` deletes it at YouTube Music, and nothing brings it back: only on the user's plain word.
+- What changes the account is done only when the user asked for it.

@@ -40,25 +40,29 @@ struct ArtistView: View {
 struct ArtistHead: View {
     private var lib: Library { .shared }
     var who: Artist, p: ArtistPage, sheet: Sheet, room: CGSize, bar: CGFloat         // the page's width and height, and how much of it the toolbar covers
-    private static var side: CGFloat { z(84) }
+    /// Big letters in a small window: beside the face stands the name alone, the buttons go under it.
+    private var narrow: Bool { room.width < z(520) }
+    private var side: CGFloat { narrow ? z(56) : z(84) }
+    private static let gap: CGFloat = 14
     private static let foot: CGFloat = 14
     private static var least: CGFloat { 3 * z(18) }            // so much of the text lies on the photo's foot
     var body: some View {
         // Wide enough for a group, and never so tall that no song is seen under it.
-        let tall = max(320, z(230), min(room.width / 1.9, room.height * 0.62)).rounded(), told = !p.about.text.isEmpty
+        let told = !p.about.text.isEmpty, low = Self.foot + side + (narrow ? z(30) + Self.gap : 0) + (told ? Self.gap + Self.least : 0)
+        let tall = max(320, z(230), bar + 12 + low, min(room.width / 1.9, room.height * 0.62)).rounded()          // and the name never under the tabs
         // The name has one place, however long the text is: more of it goes down, nothing goes up.
-        let top = tall - Self.foot - Self.side - (told ? 14 + Self.least : 0)
+        let top = tall - low
         ZStack(alignment: .top) {
             if let b = p.photo {
                 Press(name: "Photo") { lib.look(b, "\(p.artist.name) photo") } label: {
                     Photo(url: b, eye: (bar + top) / 2).frame(height: tall).mask(LinearGradient(stops: [
                         .init(color: .black, location: 0), .init(color: .black, location: max(0, top - 90) / tall), .init(color: .black.opacity(0.42), location: (top + 10) / tall),
-                        .init(color: .black.opacity(0.16), location: (top + Self.side) / tall), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                        .init(color: .black.opacity(0.16), location: (top + side) / tall), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
                 }
             }
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Self.gap) {
                 HStack(spacing: 18) {
-                    if let f = p.about.face { Press(name: "Avatar") { lib.look(f, p.artist.name) } label: { Round(url: f, side: Self.side) } }
+                    if let f = p.about.face { Press(name: "Avatar") { lib.look(f, p.artist.name) } label: { Round(url: f, side: side) } }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 12) {
                             Text(p.artist.name).font(.system(size: z(48), weight: .bold)).lineLimit(1).minimumScaleFactor(0.5)
@@ -67,23 +71,27 @@ struct ArtistHead: View {
                         if let a = sheet.short ?? p.about.audience { Text(a).font(.system(size: z(14), weight: .medium)).opacity(0.75) }
                     }
                     Spacer(minLength: 0)
-                    // In a narrow page the signs alone, so that the name keeps its place.
-                    let bare = room.width < z(860), songs = lib.songs(who), from = Source.artist(who.id ?? who.name)
-                    if !songs.isEmpty {
-                        ForEach([false, true], id: \.self) { mixed in
-                            let n = mixed ? "Shuffle" : "Play"
-                            Button { lib.player.play(all: songs, from, shuffled: mixed) } label: { Pill(name: bare ? "" : n, icon: mixed ? "shuffle" : "play.fill", glass: true) }.buttonStyle(.plain).hand().help(n).accessibilityLabel(n)
-                        }
-                    }
-                    if p.artist.id != nil, lib.active != nil {
-                        let on = lib.follows(p.artist)
-                        Button { lib.follow(p.artist, p.about.face ?? p.art, !on) } label: { Pill(name: on ? "Subscribed" : "Subscribe", icon: on ? "checkmark" : nil, glass: true) }.buttonStyle(.plain).hand().help(on ? "Unsubscribe" : "Subscribe")
-                    }
-                }.frame(height: Self.side)
+                    if !narrow { keys }
+                }.frame(height: side)
+                if narrow { HStack(spacing: 18) { keys }.frame(height: z(30)) }
                 if told { Telling(text: p.about.text, lead: z(18)).frame(maxWidth: z(760), minHeight: Self.least, alignment: .topLeading) }     // a longer line is hard to read
             }.padding(.horizontal, 20).background { Color.clear.contentShape(Rectangle()).onTapGesture {} }     // a press beside a word or just under the text does not open the photo
             .padding(.top, top).padding(.bottom, Self.foot)
         }.padding(.top, -bar)
+    }
+    @ViewBuilder private var keys: some View {
+        // In a narrow page the signs alone, so that the name keeps its place.
+        let bare = room.width < z(860), songs = lib.songs(who), from = Source.artist(who.id ?? who.name)
+        if !songs.isEmpty {
+            ForEach([false, true], id: \.self) { mixed in
+                let n = mixed ? "Shuffle" : "Play"
+                Button { lib.player.play(all: songs, from, shuffled: mixed) } label: { Pill(name: bare ? "" : n, icon: mixed ? "shuffle" : "play.fill", glass: true) }.buttonStyle(.plain).hand().help(n).accessibilityLabel(n)
+            }
+        }
+        if p.artist.id != nil, lib.active != nil {
+            let on = lib.follows(p.artist)
+            Button { lib.follow(p.artist, p.about.face ?? p.art, !on) } label: { Pill(name: on ? "Subscribed" : "Subscribe", icon: on ? "checkmark" : nil, glass: true) }.buttonStyle(.plain).hand().help(on ? "Unsubscribe" : "Subscribe")
+        }
     }
 }
 

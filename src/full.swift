@@ -70,9 +70,11 @@ struct SongScreen: View {
                     }.contentShape(.rect).contextMenu { if let t { SongMenu(songs: [t], list: [t], source: p.source ?? .search(""), inPlaylist: nil, playing: true) } }.padding(.top, 28)
                     Scrub { Line(part: $0, height: 7, rest: AnyShapeStyle(.white.opacity(0.28)), done: AnyShapeStyle(.white)) }.frame(height: y(27)).padding(.top, 14)
                     HStack { Text(clock(p.place.told(t))); Spacer(); Text(t?.time ?? "") }.font(.system(size: y(14), weight: .medium).monospacedDigit())
-                    ZStack { Keys(side: y(30), big: y(46), gap: y(34)); HStack(spacing: 0) {
+                    // Under a cover made small by the words beside it the keys are smaller too, or the speaker lay over Previous.
+                    let k = min(1, side / y(450))
+                    ZStack { Keys(side: y(30) * k, big: y(46) * k, gap: y(34) * k); HStack(spacing: 0) {
                         let on = AnyShapeStyle(.white), off = AnyShapeStyle(.white.opacity(0.5))
-                        SideKey(side: .lyrics, size: y(20), on: on, off: off).padding(.leading, -8); SideKey(side: .queue, size: y(20), on: on, off: off); VolumeKey(size: y(1.4), ink: on, dim: off); Spacer(); SleepKey(size: y(20), on: on); ShuffleKey(size: y(20), on: on, off: off); AgainKey(size: y(20), on: on, off: off)
+                        SideKey(side: .lyrics, size: y(20) * k, on: on, off: off).padding(.leading, -8); SideKey(side: .queue, size: y(20) * k, on: on, off: off); VolumeKey(size: y(1.4) * k, ink: on, dim: off); Spacer(); SleepKey(size: y(20) * k, on: on); ShuffleKey(size: y(20) * k, on: on, off: off); AgainKey(size: y(20) * k, on: on, off: off)
                     }.padding(.trailing, -10) }.padding(.top, 10)
                 }.frame(width: side).frame(width: two ? g.size.width * 0.5 : g.size.width, height: g.size.height)
                 if next { QueueView().padding(.vertical, 36).frame(width: g.size.width * 0.4, height: g.size.height).offset(x: g.size.width * 0.52).transition(.opacity) }

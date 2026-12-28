@@ -140,7 +140,7 @@ private struct Renew: View {
 
 struct SongTable: View {
     private var lib: Library { .shared }
-    enum Kind { case playlist(String), artist, search, disc(album: Bool), files }
+    enum Kind: Equatable { case playlist(String), artist, search, disc(album: Bool), files }
     static var row: CGFloat { z(38) + 8 }
     static let heading: CGFloat = 38       // measured: a row is its cell, 38, and 8 of the table's own; the artist's page gives the table its whole height
     var songs: [Track], all: [Track]? = nil, source: Source, kind: Kind         // all: what goes on after a song chosen among those the words in the field have left
@@ -152,6 +152,9 @@ struct SongTable: View {
     private func share(_ part: CGFloat, _ least: CGFloat) -> CGFloat { max(least, (wide - z(full && !album ? 172 : full ? 104 : 52) - 110) * part) }
     /// With big letters in a small window the name needs the place more than the year and the plays.
     private var full: Bool { wide > z(wideKind ? 720 : 560) }
+    /// The biggest letters or a panel at the side: the artist stands under the name, as in the queue, or the name had no place at all.
+    private var narrow: Bool { wide < z(wideKind ? 460 : 330) }
+    private var tiny: Bool { wide < z(190) }            // the name and nothing else
     @State private var spot: Column?            // the cell of that row the pointer is in: going to the next one, its coming may be told before the leaving
 
     private var key: String { switch kind { case .playlist(let id): id; case .artist: "artist"; case .search: "search"; case .files: "downloads"; case .disc: if case .disc(let id) = source { id } else { "" } } }
@@ -175,27 +178,30 @@ struct SongTable: View {
                 if wide == 0 { Color.clear } else if wideKind {
                     Table(of: Track.self, selection: picked, sortOrder: sort) {
                         TableColumn("Title", sortUsing: Order(.title)) { title($0) }.width(min: 130, ideal: share(0.54, 130))
-                        TableColumn("Artist", sortUsing: Order(.artist)) { artist($0) }.width(min: 80, ideal: share(0.3, 80))
+                        if !narrow { TableColumn("Artist", sortUsing: Order(.artist)) { artist($0) }.width(min: 80, ideal: share(0.3, 80)) }
                         TableColumn("Playlist", sortUsing: Order(.playlist)) { t in cell(t, .playlist) { Home(song: t) } }.width(min: 54, ideal: share(0.16, 54))
                         if full {
                             TableColumn("Released", sortUsing: Order(.released)) { figure($0, .released, $0.year) }.width(z(68))
                             TableColumn("Plays", sortUsing: Order(.plays, .reverse)) { figure($0, .plays, $0.plays.map(short) ?? "") }.width(z(52))
                         }
-                        TableColumn("Time", sortUsing: Order(.time)) { figure($0, .time, $0.seconds == 0 ? "" : $0.time) }.width(z(52))
+                        if !tiny { TableColumn("Time", sortUsing: Order(.time)) { figure($0, .time, $0.seconds == 0 ? "" : $0.time) }.width(z(52)) }
                     } rows: { rows }
                 } else {
                     let own = playlist == nil
                     Table(of: Track.self, selection: picked, sortOrder: sort) {
                         TableColumn("Title", sortUsing: Order(.title)) { title($0) }.width(min: 130, ideal: share(album ? 0.78 : 0.63, 130))
-                        TableColumn(own ? "Playlist" : "Artist", sortUsing: Order(own ? .playlist : .artist)) { t in if own { cell(t, .playlist) { Home(song: t) } } else { artist(t) } }.width(min: 80, ideal: share(album ? 0.22 : 0.37, 80))
+                        if !narrow { TableColumn(own ? "Playlist" : "Artist", sortUsing: Order(own ? .playlist : .artist)) { t in if own { cell(t, .playlist) { Home(song: t) } } else { artist(t) } }.width(min: 80, ideal: share(album ? 0.22 : 0.37, 80)) }
                         if full {
                             if !album { TableColumn("Released", sortUsing: Order(.released)) { figure($0, .released, $0.year) }.width(z(68)) }
                             TableColumn("Plays", sortUsing: Order(.plays, .reverse)) { figure($0, .plays, $0.plays.map(short) ?? "") }.width(z(52))
                         }
-                        TableColumn("Time", sortUsing: Order(.time)) { figure($0, .time, $0.seconds == 0 ? "" : $0.time) }.width(z(52))
+                        if !tiny { TableColumn("Time", sortUsing: Order(.time)) { figure($0, .time, $0.seconds == 0 ? "" : $0.time) }.width(z(52)) }
                     } rows: { rows }
                 }
             }
+            // Columns that go away leave their place empty in a table that lives on: it is made anew, and shows the song that plays.
+            .id([narrow, tiny])
+            .onChange(of: [narrow, tiny]) { if let n = lib.player.current?.id, songs.contains(where: { $0.id == n }) { DispatchQueue.main.async { scroll.scrollTo(n, anchor: .center) } } }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { wide = $0 }
             .alternatingRowBackgrounds(.disabled)
             .contextMenu(forSelectionType: String.self) { ids in
@@ -234,14 +240,18 @@ struct SongTable: View {
                     } else { PlayCover(t: t, side: z(32), over: over, now: now) }
                 }
                 .buttonStyle(.plain).hand().accessibilityLabel(now && p.playing ? "Pause" : "Play")
-                Text(t.title).fontWeight(now ? .semibold : .regular).foregroundStyle(now && !lib.picked.contains(t.id) ? AnyShapeStyle(.tint) : p.refused[t.video] != nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary)).lineLimit(1).help(p.refused[t.video] ?? "")  // the accent colour would vanish on the selected row
+                VStack(alignment: .leading, spacing: 1) {
+                    // The accent colour would vanish on the selected row.
+                    Text(t.title).fontWeight(now ? .semibold : .regular).foregroundStyle(now && !lib.picked.contains(t.id) ? AnyShapeStyle(.tint) : p.refused[t.video] != nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary)).lineLimit(1).help(p.refused[t.video] ?? "")
+                    if narrow, kind != .artist, !album { Text(t.artist).font(.system(size: z(11))).foregroundStyle(.secondary).lineLimit(1) }
+                }
                 if p.queued.contains(where: { $0.id == t.id }) { Image(systemName: "text.line.first.and.arrowtriangle.forward").font(.system(size: z(11))).foregroundStyle(.secondary).help("Plays next") }
                 Spacer(minLength: 0)
                 // Each has a place of its own, so that the signs stand one under another.
-                HStack(spacing: 4) {
-                    if playlist.map({ lib.playlist($0)?.isLiked != true }) ?? true { Image(systemName: "hand.thumbsup.fill").opacity(lib.likes(t) ? 1 : 0).accessibilityLabel("Liked").accessibilityHidden(!lib.likes(t)).frame(width: z(14)) }
+                if !tiny { HStack(spacing: 4) {
+                    if !narrow || lib.likes(t), playlist.map({ lib.playlist($0)?.isLiked != true }) ?? true { Image(systemName: "hand.thumbsup.fill").opacity(lib.likes(t) ? 1 : 0).accessibilityLabel("Liked").accessibilityHidden(!lib.likes(t)).frame(width: z(14)) }
                     let here = Shelf.shared.have[t.video] != nil; Image(systemName: "arrow.down.circle.fill").opacity(here ? 1 : 0).accessibilityLabel("Downloaded").accessibilityHidden(!here).frame(width: z(14))
-                }.font(.system(size: z(11))).foregroundStyle(.tertiary)
+                }.font(.system(size: z(11))).foregroundStyle(.tertiary) }
             }.padding(.vertical, z(3))
         }
         // A song the pointer rests on for a tenth of a second is likely the next one pressed.
@@ -507,7 +517,7 @@ struct Main: View {
             }
             .onDeleteCommand { if lib.whole == nil, case .playlist(let id) = lib.screen, let p = lib.playlist(id), p.mine { lib.doomed = p } }
             // At the foot of the sidebar, where Notes and Reminders have theirs.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .safeAreaBar(edge: .bottom, spacing: 0) {           // a bar, not an inset: the rows going under it fade out, or its words lay over theirs
                 Button { lib.new() } label: { Label("New Playlist", systemImage: "plus.circle").frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
                     .buttonStyle(.plain).font(.system(size: y(13))).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 12)
             }
@@ -548,30 +558,36 @@ struct Main: View {
         }
     }
     private var name: String { switch lib.screen { case .playlist, .home, .albums, .artists, .downloads: lib.title(lib.screen); default: "" } }
+    /// Above the songs found: the artists, the albums, the playlists.
+    @ViewBuilder private func found(_ f: Find, _ q: String) -> some View {
+        if let why = f.fault { HStack { Text(why).foregroundStyle(.secondary); Button("Try Again") { lib.ask(q) } }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 12) }
+        if !f.artists.isEmpty {
+            ScrollView(.horizontal) { HStack(spacing: 24) {
+                // Three: the one meant is not always the first.
+                ForEach(f.artists.prefix(3), id: \.artist) { a in
+                    Button { lib.open(.artist(a.artist)) } label: {
+                        HStack(spacing: 12) { Round(url: a.art, side: z(52)); Text(a.artist.name).font(.system(size: z(15), weight: .semibold)).lineLimit(1).fixedSize() }.contentShape(.rect)
+                    }.buttonStyle(.plain).hand().help("Go to Artist").contextMenu { PlaceMenu(to: .artist(a.artist), name: a.artist.name) }.onHover { lib.nav.point(.screen(.artist(a.artist), a.artist.name), $0) }
+                }
+            }.padding(.horizontal, 20).padding(.vertical, 12) }.scrollIndicators(.never).fixedSize(horizontal: false, vertical: true)
+        }
+        if !f.discs.isEmpty {
+            // The albums in one line, as many as the eye takes in; more of them by a scroll.
+            ScrollView(.horizontal) { LazyHStack(spacing: 24) { ForEach(f.discs) { FoundDisc(d: $0) } }.padding(.horizontal, 20) }.frame(height: z(52) + 14)
+        }
+        // Playlists of other people, under the albums in the same way.
+        if !f.lists.isEmpty { ScrollView(.horizontal) { LazyHStack(spacing: 24) { ForEach(f.lists) { FoundDisc(d: $0) } }.padding(.horizontal, 20) }.frame(height: z(52) + 14) }
+    }
     @ViewBuilder private var other: some View {
         switch lib.screen {
         case .search(let q), .library(let q):
             let f = lib.find(lib.screen)
             if f.songs.isEmpty, f.artists.isEmpty, f.discs.isEmpty, f.lists.isEmpty { if let why = f.fault { Broken(why: why) { lib.ask(q) } } else if f.searching { Wait() } else { Blank(icon: "magnifyingglass", name: "Nothing Found") } } else {
-                VStack(spacing: 0) {
-                    if let why = f.fault { HStack { Text(why).foregroundStyle(.secondary); Button("Try Again") { lib.ask(q) } }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 12) }
-                    if !f.artists.isEmpty {
-                        ScrollView(.horizontal) { HStack(spacing: 24) {
-                            // Three: the one meant is not always the first.
-                            ForEach(f.artists.prefix(3), id: \.artist) { a in
-                                Button { lib.open(.artist(a.artist)) } label: {
-                                    HStack(spacing: 12) { Round(url: a.art, side: z(52)); Text(a.artist.name).font(.system(size: z(15), weight: .semibold)).lineLimit(1).fixedSize() }.contentShape(.rect)
-                                }.buttonStyle(.plain).hand().help("Go to Artist").contextMenu { PlaceMenu(to: .artist(a.artist), name: a.artist.name) }.onHover { lib.nav.point(.screen(.artist(a.artist), a.artist.name), $0) }
-                            }
-                        }.padding(.horizontal, 20).padding(.vertical, 12) }.scrollIndicators(.never).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !f.discs.isEmpty {
-                        // The albums in one line, as many as the eye takes in; more of them by a scroll.
-                        ScrollView(.horizontal) { LazyHStack(spacing: 24) { ForEach(f.discs) { FoundDisc(d: $0) } }.padding(.horizontal, 20) }.frame(height: z(52) + 14)
-                    }
-                    // Playlists of other people, under the albums in the same way.
-                    if !f.lists.isEmpty { ScrollView(.horizontal) { LazyHStack(spacing: 24) { ForEach(f.lists) { FoundDisc(d: $0) } }.padding(.horizontal, 20) }.frame(height: z(52) + 14) }
-                    if !f.songs.isEmpty { SongTable(songs: lib.songs(found: lib.screen), source: .search(q), kind: .search) } else { Spacer(minLength: 0) }
+                // What is found above the songs keeps its place; in a window too low for it and three songs all of it goes up together, or it pushed the toolbar out of the window.
+                let songs = lib.songs(found: lib.screen), high = (f.artists.isEmpty ? 0 : z(52) + 24) + (f.discs.isEmpty ? 0 : z(52) + 14) + (f.lists.isEmpty ? 0 : z(52) + 14)
+                GeometryReader { g in
+                    if g.size.height < high + SongTable.heading + 3 * SongTable.row { Scrolled(songs: songs, all: songs, source: .search(q), kind: .search) { found(f, q) } }
+                    else { VStack(spacing: 0) { found(f, q); if !songs.isEmpty { SongTable(songs: songs, source: .search(q), kind: .search) } else { Spacer(minLength: 0) } } }
                 }.id(lib.leaf.id)
             }
         case .artist(let a):

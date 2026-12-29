@@ -1,173 +1,396 @@
 import AppKit
 
-/// The app from a terminal, for people, agents and checks: one line in, one line out, through a port only this Mac reaches.
+/// The app from a terminal, for people, agents and checks: one line in, one line out, through a port only this Mac
+/// reaches.
 @MainActor final class Control {
     nonisolated static let name = "com.geragaraza.canticum.control"
     nonisolated static let help = """
-    usage: canticum-cli COMMAND      (the app must be open, but for stats and journal)
-      stats [PERIOD]            what was listened to, how much, what is skipped: stats --help; journal [PERIOD]: the lines it is counted from
-      status                    what plays, as JSON (left: songs of its list that have not sounded in this round of the shuffle)
-      playlists                 the playlists of every account: id, number of songs, title, whose
-      accounts | account NAME   who is signed in; whose name things are done in
-      sort-albums title|artist|newest|oldest
-      downloads                 the songs on the disk; download-song NUMBER, remove-download NUMBER of the songs shown
-      open LINK                 a link of YouTube Music: a song, an album, a playlist, an artist, a search
-      home | albums | artists   the pages of that account; discs: what stands on such a page, or among what was found
-      album NUMBER              one of discs
-      like | dislike            the song that plays; a second time takes it back
-      repeat off|all|one        queue: what comes next | queue add NUMBER | queue move FROM TO | queue drop NUMBER
-      lyrics                    the words of the song that plays, with their seconds; side queue|lyrics|off
-      library WORDS | sift WORDS    looked for in the library; in the list on the screen (without words: all of it)
-      arrange NUMBER BEFORE     a song of the shown playlist to another place
-      cover PLAYLIST = FILE | privacy PLAYLIST = private|unlisted|public
-      save | subscribe          the album or the artist on the screen into the library; a second time takes it out
-      play PLAYLIST [NUMBER]    a playlist by its title or id, from its first song or the numbered one
-      toggle | next | previous | stop
-      shuffle on|off            sort title|artist|playlist|released|plays|time|none [down]
-      seek SECONDS | volume 0-100 | mute        the player's own loudness, beside the Mac's
-      sleep off|song|SECONDS    the sleep timer: when this song ends, or after so long; mini [away]: the small player and back; away: no window at all
-      show PLAYLIST | search WORDS | artist NAME | full PLAYLIST | full song | full off
-      songs                     the list on the screen: number, id, title, artist, released, plays, time
-      add NUMBER PLAYLIST | remove NUMBER | undo | redo
-      new TITLE | rename PLAYLIST = TITLE | delete PLAYLIST       one's playlists at YouTube; a deleted one does not come back
-      tabs | tab NUMBER | shut NUMBER | aside PLAYLIST | back | forward
-      new-tab | reopen | double NUMBER | move NUMBER PLACE      a new tab, the last closed one back, a copy, another place in the strip
-      download PLAYLIST | download all | files
-      save-added [on|off]       a song added to a playlist goes into the library too; off at first
-      genres [on|off]           for the statistics the names of songs and artists are looked up at Apple and MusicBrainz; off at first
-      refresh
-      update                    looks for a newer version and installs it
-      --version | --help
-    """
+        usage: canticum-cli COMMAND      (the app must be open, but for stats and journal)
+          stats [PERIOD]            what was listened to, how much, what is skipped: stats --help; journal [PERIOD]: the lines it is counted from
+          status                    what plays, as JSON (left: songs of its list that have not sounded in this round of the shuffle)
+          playlists                 the playlists of every account: id, number of songs, title, whose
+          accounts | account NAME   who is signed in; whose name things are done in
+          sort-albums title|artist|newest|oldest
+          downloads                 the songs on the disk; download-song NUMBER, remove-download NUMBER of the songs shown
+          open LINK                 a link of YouTube Music: a song, an album, a playlist, an artist, a search
+          home | albums | artists   the pages of that account; discs: what stands on such a page, or among what was found
+          album NUMBER              one of discs
+          like | dislike            the song that plays; a second time takes it back
+          repeat off|all|one        queue: what comes next | queue add NUMBER | queue move FROM TO | queue drop NUMBER
+          lyrics                    the words of the song that plays, with their seconds; side queue|lyrics|off
+          library WORDS | sift WORDS    looked for in the library; in the list on the screen (without words: all of it)
+          arrange NUMBER BEFORE     a song of the shown playlist to another place
+          cover PLAYLIST = FILE | privacy PLAYLIST = private|unlisted|public
+          save | subscribe          the album or the artist on the screen into the library; a second time takes it out
+          play PLAYLIST [NUMBER]    a playlist by its title or id, from its first song or the numbered one
+          toggle | next | previous | stop
+          shuffle on|off            sort title|artist|playlist|released|plays|time|none [down]
+          seek SECONDS | volume 0-100 | mute        the player's own loudness, beside the Mac's
+          sleep off|song|SECONDS    the sleep timer: when this song ends, or after so long; mini [away]: the small player and back; away: no window at all
+          show PLAYLIST | search WORDS | artist NAME | full PLAYLIST | full song | full off
+          songs                     the list on the screen: number, id, title, artist, released, plays, time
+          add NUMBER PLAYLIST | remove NUMBER | undo | redo
+          new TITLE | rename PLAYLIST = TITLE | delete PLAYLIST       one's playlists at YouTube; a deleted one does not come back
+          tabs | tab NUMBER | shut NUMBER | aside PLAYLIST | back | forward
+          new-tab | reopen | double NUMBER | move NUMBER PLACE      a new tab, the last closed one back, a copy, another place in the strip
+          download PLAYLIST | download all | files
+          save-added [on|off]       a song added to a playlist goes into the library too; off at first
+          genres [on|off]           for the statistics the names of songs and artists are looked up at Apple and MusicBrainz; off at first
+          refresh
+          update                    looks for a newer version and installs it
+          --version | --help
+        """
     private static var lib: Library { .shared }
     init() {
-        let port = CFMessagePortCreateLocal(nil, Self.name as CFString, { _, _, d, _ in
-            let w = (d as Data?).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
-            let out = MainActor.assumeIsolated { Journal.by("terminal") { Control.answer(w) } }
-            return Unmanaged.passRetained(Data(out.utf8) as CFData)
-        }, nil, nil)
-        if let port { CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(nil, port, 0), .commonModes) }
+        let port = CFMessagePortCreateLocal(
+            nil, Self.name as CFString,
+            { _, _, d, _ in
+                let w = (d as Data?).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+                let out = MainActor.assumeIsolated { Journal.by("terminal") { Control.answer(w) } }
+                return Unmanaged.passRetained(Data(out.utf8) as CFData)
+            }, nil, nil)
+        if let port {
+            CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(nil, port, 0), .commonModes)
+        }
     }
     nonisolated static func ask(_ w: [String]) -> Never {
-        if ["-h", "--help", "help"].contains(w[0]) { print(help); exit(0) }
+        if ["-h", "--help", "help"].contains(w[0]) {
+            print(help)
+            exit(0)
+        }
         if ["stats", "journal"].contains(w[0]) { Stats.run(w) }
-        if w[0] == "--version" { // Called by its link in ~/.local/bin the program does not know its own bundle.
-            let app = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            print(app.flatMap(Bundle.init(url:))?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"); exit(0) }
+        if w[0] == "--version" {  // Called by its link in ~/.local/bin the program does not know its own bundle.
+            let app = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent()
+            print(app.flatMap(Bundle.init(url:))?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
+            exit(0)
+        }
         if w[0] == "update" { Updates.run { send([$0]) } }
         var w = w
         // The app stands in another folder than the terminal.
-        if w[0] == "cover", let i = w.firstIndex(of: "="), i + 1 < w.count { let p = w[(i + 1)...].joined(separator: " "); w = Array(w[...i]) + [URL(filePath: p).standardizedFileURL.path] }
-        guard let s = send(w) else { FileHandle.standardError.write(Data("Canticum is not open, or did not answer.\n".utf8)); exit(1) }
-        if s.hasPrefix("!") { FileHandle.standardError.write(Data((s.dropFirst() + "\n").utf8)); exit(1) }
-        print(s); exit(0)
+        if w[0] == "cover", let i = w.firstIndex(of: "="), i + 1 < w.count {
+            let p = w[(i + 1)...].joined(separator: " ")
+            w = Array(w[...i]) + [URL(filePath: p).standardizedFileURL.path]
+        }
+        guard let s = send(w) else {
+            FileHandle.standardError.write(Data("Canticum is not open, or did not answer.\n".utf8))
+            exit(1)
+        }
+        if s.hasPrefix("!") {
+            FileHandle.standardError.write(Data((s.dropFirst() + "\n").utf8))
+            exit(1)
+        }
+        print(s)
+        exit(0)
     }
     /// One line to the running app and its answer; nil: it is not open, or silent.
     nonisolated private static func send(_ w: [String]) -> String? {
         guard let p = CFMessagePortCreateRemote(nil, name as CFString) else { return nil }
         var back: Unmanaged<CFData>?
-        let r = CFMessagePortSendRequest(p, 0, ((try? JSONEncoder().encode(w)) ?? Data()) as CFData, 3, 5, CFRunLoopMode.defaultMode.rawValue, &back)
+        let r = CFMessagePortSendRequest(
+            p, 0, ((try? JSONEncoder().encode(w)) ?? Data()) as CFData, 3, 5, CFRunLoopMode.defaultMode.rawValue, &back)
         guard r == kCFMessagePortSuccess, let d = back?.takeRetainedValue() as Data? else { return nil }
         return String(decoding: d, as: UTF8.self)
     }
     private static func answer(_ w: [String]) -> String {
-        let p = lib.player, rest = w.dropFirst().joined(separator: " ")
+        let p = lib.player
+        let rest = w.dropFirst().joined(separator: " ")
         var discs: [Disc] {
             func only(_ l: [Tile]) -> [Disc] { l.compactMap { if case .disc(let d) = $0 { d } else { nil } } }
-            return switch lib.screen { case .home(let a): only(lib.front(a).rows.flatMap(\.tiles)); case .albums(let a): lib.albums(a); case .artist(let a): (lib.sheet(a).page?.albums.all ?? []) + (lib.sheet(a).page?.singles.all ?? []); default: lib.find(lib.screen).discs }
+            return switch lib.screen {
+            case .home(let a): only(lib.front(a).rows.flatMap(\.tiles))
+            case .albums(let a): lib.albums(a)
+            case .artist(let a): (lib.sheet(a).page?.albums.all ?? []) + (lib.sheet(a).page?.singles.all ?? [])
+            default: lib.find(lib.screen).discs
+            }
         }
-        func list(_ n: String) -> Playlist? { let all = lib.playlists.filter { $0.who == lib.active } + lib.playlists.filter { $0.who != lib.active }; return all.first { $0.id == n } ?? all.first { $0.title.localizedCaseInsensitiveCompare(n) == .orderedSame } }
+        func list(_ n: String) -> Playlist? {
+            let all = lib.playlists.filter { $0.who == lib.active } + lib.playlists.filter { $0.who != lib.active }
+            return all.first { $0.id == n } ?? all.first { $0.title.localizedCaseInsensitiveCompare(n) == .orderedSame }
+        }
         switch w.first {
         case "status": break
-        case "update": Updates.shared.ask(); return ""
+        case "update":
+            Updates.shared.ask()
+            return ""
         case "update-steps": return Updates.shared.answer
-        case "playlists": return lib.playlists.map { "\($0.id)\t\($0.tracks.count)\t\($0.title)\t\($0.who?.name ?? "")" }.joined(separator: "\n")
-        case "accounts": return lib.people.map { "\(Person($0.id) == lib.active ? "*" : " ")\t\(lib.signed.contains(Person($0.id)) ? "in" : "out")\t\($0.name)\t\($0.handle)" }.joined(separator: "\n")
-        case "account": guard let q = Person.find(rest) else { return "!no such account: \(rest)" }; lib.hand(to: q)
-        case "home": guard let a = lib.active else { return "!nobody is signed in" }; lib.open(.home(a))
+        case "playlists":
+            return lib.playlists.map { "\($0.id)\t\($0.tracks.count)\t\($0.title)\t\($0.who?.name ?? "")" }.joined(
+                separator: "\n")
+        case "accounts":
+            return lib.people.map {
+                "\(Person($0.id) == lib.active ? "*" : " ")\t\(lib.signed.contains(Person($0.id)) ? "in" : "out")\t\($0.name)\t\($0.handle)"
+            }.joined(separator: "\n")
+        case "account":
+            guard let q = Person.find(rest) else { return "!no such account: \(rest)" }
+            lib.hand(to: q)
+        case "home":
+            guard let a = lib.active else { return "!nobody is signed in" }
+            lib.open(.home(a))
         case "downloads": lib.open(.downloads)
-        case "open": guard let u = URL(string: rest), lib.arrive(u, own: false) else { return "!not a link of YouTube Music: \(rest)" }
-        case "remove-download": guard let n = Int(rest), lib.shown.indices.contains(n - 1) else { return "!remove-download NUMBER of the songs shown" }; Shelf.shared.remove([lib.shown[n - 1].video], lib.undo)
-        case "download-song": guard let n = Int(rest), lib.shown.indices.contains(n - 1) else { return "!download-song NUMBER of the songs shown" }; Shelf.shared.want([lib.shown[n - 1]])
-        case "albums": guard let a = lib.active else { return "!nobody is signed in" }; lib.open(.albums(a))
-        case "artists": guard let a = lib.active else { return "!nobody is signed in" }; lib.open(.artists(a))
-        case "discs": return discs.enumerated().map { "\($0 + 1)\t\($1.id)\t\($1.title)\t\($1.sub)" }.joined(separator: "\n")
-        case "album": guard let n = Int(rest), discs.indices.contains(n - 1) else { return "!album NUMBER of discs" }; lib.open(.disc(discs[n - 1]))
-        case "like", "dislike": guard let t = p.current, lib.active != nil else { return "!nothing plays" }; lib.rate(t, w[0] == "like" ? .like : .dislike)
-        case "repeat": guard let a = Again(rawValue: rest) else { return "!repeat off, all or one" }; p.setAgain(a)
-        case "sleep": let n = Double(rest) ?? 0; guard rest == "off" || rest == "song" || (n.isFinite && n >= 1 && n <= 86400) else { return "!sleep off, song or SECONDS" }; p.fallAsleep(rest == "off" ? nil : rest == "song" ? .song : .at(.now + n, minutes: Int((n / 60).rounded(.up))))
-        case "mini" where rest == "away": guard Mini.shown else { return "!the small player is not there" }; Mini.away()
-        case "mini": guard Mini.alone || p.current != nil else { return "!nothing plays" }; Mini.alone ? Mini.leave() : Mini.show(Desk.shared.shell.window)
-        case "volume": guard let v = Double(rest), (0...100).contains(v) else { return "!volume 0-100" }; p.loud(Float(v / 100))
+        case "open":
+            guard let u = URL(string: rest), lib.arrive(u, own: false) else {
+                return "!not a link of YouTube Music: \(rest)"
+            }
+        case "remove-download":
+            guard let n = Int(rest), lib.shown.indices.contains(n - 1) else {
+                return "!remove-download NUMBER of the songs shown"
+            }
+            Shelf.shared.remove([lib.shown[n - 1].video], lib.undo)
+        case "download-song":
+            guard let n = Int(rest), lib.shown.indices.contains(n - 1) else {
+                return "!download-song NUMBER of the songs shown"
+            }
+            Shelf.shared.want([lib.shown[n - 1]])
+        case "albums":
+            guard let a = lib.active else { return "!nobody is signed in" }
+            lib.open(.albums(a))
+        case "artists":
+            guard let a = lib.active else { return "!nobody is signed in" }
+            lib.open(.artists(a))
+        case "discs":
+            return discs.enumerated().map { "\($0 + 1)\t\($1.id)\t\($1.title)\t\($1.sub)" }.joined(separator: "\n")
+        case "album":
+            guard let n = Int(rest), discs.indices.contains(n - 1) else { return "!album NUMBER of discs" }
+            lib.open(.disc(discs[n - 1]))
+        case "like", "dislike":
+            guard let t = p.current, lib.active != nil else { return "!nothing plays" }
+            lib.rate(t, w[0] == "like" ? .like : .dislike)
+        case "repeat":
+            guard let a = Again(rawValue: rest) else { return "!repeat off, all or one" }
+            p.setAgain(a)
+        case "sleep":
+            let n = Double(rest) ?? 0
+            guard rest == "off" || rest == "song" || (n.isFinite && n >= 1 && n <= 86400) else {
+                return "!sleep off, song or SECONDS"
+            }
+            p.fallAsleep(
+                rest == "off" ? nil : rest == "song" ? .song : .at(.now + n, minutes: Int((n / 60).rounded(.up))))
+        case "mini" where rest == "away":
+            guard Mini.shown else { return "!the small player is not there" }
+            Mini.away()
+        case "mini":
+            guard Mini.alone || p.current != nil else { return "!nothing plays" }
+            Mini.alone ? Mini.leave() : Mini.show(Desk.shared.shell.window)
+        case "volume":
+            guard let v = Double(rest), (0...100).contains(v) else { return "!volume 0-100" }
+            p.loud(Float(v / 100))
         case "mute": p.muted.toggle()
-        case "sort-albums": guard let s = Library.Shelved(rawValue: rest.capitalized) else { return "!sort-albums title, artist, newest or oldest" }; lib.shelved = s
+        case "sort-albums":
+            guard let s = Library.Shelved(rawValue: rest.capitalized) else {
+                return "!sort-albums title, artist, newest or oldest"
+            }
+            lib.shelved = s
         case "queue":
-            let n = w.dropFirst(2).compactMap { Int($0) }, l = p.coming
+            let n = w.dropFirst(2).compactMap { Int($0) }
+            let l = p.coming
             switch w.count > 1 ? w[1] : "" {
-            case "add": guard let i = n.first, lib.shown.indices.contains(i - 1) else { return "!queue add NUMBER" }; lib.queued("Add to Queue") { p.queue([lib.shown[i - 1]]) }
-            case "move": guard n.count == 2, l.indices.contains(n[0] - 1), l.indices.contains(n[1] - 1) else { return "!queue move FROM TO" }; lib.queued("Move in Queue") { p.moveQueue([n[0] - 1], n[1] > n[0] ? n[1] : n[1] - 1) }
-            case "drop": guard let i = n.first, l.indices.contains(i - 1) else { return "!queue drop NUMBER" }; lib.queued("Remove from Queue") { p.dropQueue([l[i - 1].id]) }
+            case "add":
+                guard let i = n.first, lib.shown.indices.contains(i - 1) else { return "!queue add NUMBER" }
+                lib.queued("Add to Queue") { p.queue([lib.shown[i - 1]]) }
+            case "move":
+                guard n.count == 2, l.indices.contains(n[0] - 1), l.indices.contains(n[1] - 1) else {
+                    return "!queue move FROM TO"
+                }
+                lib.queued("Move in Queue") { p.moveQueue([n[0] - 1], n[1] > n[0] ? n[1] : n[1] - 1) }
+            case "drop":
+                guard let i = n.first, l.indices.contains(i - 1) else { return "!queue drop NUMBER" }
+                lib.queued("Remove from Queue") { p.dropQueue([l[i - 1].id]) }
             default: return l.enumerated().map { "\($0 + 1)\t\($1.title)\t\($1.artist)" }.joined(separator: "\n")
             }
-        case "lyrics": guard let l = lib.sung.lyrics else { return lib.sung.known ? "!it has no words" : "!not known yet" }; return l.lines.map { "\($0.start.map { String(format: "%.2f", $0) } ?? "")\t\($0.text)" }.joined(separator: "\n") + "\n" + l.source
+        case "lyrics":
+            guard let l = lib.sung.lyrics else { return lib.sung.known ? "!it has no words" : "!not known yet" }
+            return l.lines.map { "\($0.start.map { String(format: "%.2f", $0) } ?? "")\t\($0.text)" }.joined(
+                separator: "\n") + "\n" + l.source
         case "side": lib.side = Side(rawValue: rest)
-        case "library": lib.reach = .library; lib.query = rest
-        case "sift": guard lib.place != nil else { return "!there is no list to look through" }; lib.reach = .here; lib.query = rest
-        case "arrange": guard case .playlist(let id) = lib.screen, w.count == 3, let n = Int(w[1]), let m = Int(w[2]), let l = lib.playlist(id)?.tracks, l.indices.contains(n - 1), m > 0, m <= l.count + 1 else { return "!arrange NUMBER BEFORE" }; lib.arrange([l[n - 1].id], before: m <= l.count ? l[m - 1].id : nil, in: id)
-        case "cover": let x = rest.components(separatedBy: " = "); guard x.count == 2, let l = list(x[0]), l.mine else { return "!cover PLAYLIST = FILE" }; lib.cover(l, URL(filePath: x[1]))
-        case "privacy": let x = rest.components(separatedBy: " = "); guard x.count == 2, let l = list(x[0]), l.mine, ["PRIVATE", "UNLISTED", "PUBLIC"].contains(x[1].uppercased()) else { return "!privacy PLAYLIST = private|unlisted|public" }; lib.show(l, to: x[1].uppercased())
-        case "save": guard case .disc(let d) = lib.screen, let q = lib.sleeve(d).page?.disc else { return "!no album is shown" }; lib.keep(q, !lib.keeps(q))
-        case "subscribe": guard case .artist(let a) = lib.screen else { return "!no artist is shown" }; lib.follow(a, lib.sheet(a).page?.about.face, !lib.follows(a))
+        case "library":
+            lib.reach = .library
+            lib.query = rest
+        case "sift":
+            guard lib.place != nil else { return "!there is no list to look through" }
+            lib.reach = .here
+            lib.query = rest
+        case "arrange":
+            guard case .playlist(let id) = lib.screen, w.count == 3, let n = Int(w[1]), let m = Int(w[2]),
+                let l = lib.playlist(id)?.tracks, l.indices.contains(n - 1), m > 0, m <= l.count + 1
+            else { return "!arrange NUMBER BEFORE" }
+            lib.arrange([l[n - 1].id], before: m <= l.count ? l[m - 1].id : nil, in: id)
+        case "cover":
+            let x = rest.components(separatedBy: " = ")
+            guard x.count == 2, let l = list(x[0]), l.mine else { return "!cover PLAYLIST = FILE" }
+            lib.cover(l, URL(filePath: x[1]))
+        case "privacy":
+            let x = rest.components(separatedBy: " = ")
+            guard x.count == 2, let l = list(x[0]), l.mine,
+                ["PRIVATE", "UNLISTED", "PUBLIC"].contains(x[1].uppercased())
+            else { return "!privacy PLAYLIST = private|unlisted|public" }
+            lib.show(l, to: x[1].uppercased())
+        case "save":
+            guard case .disc(let d) = lib.screen, let q = lib.sleeve(d).page?.disc else { return "!no album is shown" }
+            lib.keep(q, !lib.keeps(q))
+        case "subscribe":
+            guard case .artist(let a) = lib.screen else { return "!no artist is shown" }
+            lib.follow(a, lib.sheet(a).page?.about.face, !lib.follows(a))
         case "toggle": lib.playOrPause()
         case "next": p.next()
         case "previous": p.previous()
         case "stop": p.stop()
         case "shuffle" where ["on", "off"].contains(rest): p.setShuffle(rest == "on")
-        case "seek": guard let s = Double(rest), s.isFinite, p.current != nil else { return "!seek: a number of seconds, while a song is on" }; p.seek(s)
+        case "seek":
+            guard let s = Double(rest), s.isFinite, p.current != nil else {
+                return "!seek: a number of seconds, while a song is on"
+            }
+            p.seek(s)
         case "sort":
             // nosemgrep (the name a list is sorted under, not a secret)
-            let key: String; switch lib.screen { case .playlist(let id): key = id; case .artist: key = "artist"; case .search, .library: key = "search"; case .disc(let d): key = d.id; case .downloads: key = "downloads"; default: return "!no songs are shown" }
-            if rest == "none" { lib.sort(key, nil) } else { guard w.count > 1, let c = Column(rawValue: w[1]) else { return "!sort: " + Column.allCases.map(\.rawValue).joined(separator: ", ") + " or none" }; lib.sort(key, Sort(by: c, up: w.last != "down")) }
-        case "songs": return lib.shown.enumerated().map { "\($0 + 1)\t\($1.id)\t\($1.title)\t\($1.artist)\t\($1.released ?? "")\t\($1.plays ?? 0)\t\($1.time)" }.joined(separator: "\n")
-        case "add": guard w.count > 2, let n = Int(w[1]), lib.shown.indices.contains(n - 1), let l = list(w.dropFirst(2).joined(separator: " ")) else { return "!add NUMBER PLAYLIST" }; lib.add([lib.shown[n - 1]], to: l.id)
-        case "remove": guard case .playlist(let id) = lib.screen, let n = Int(rest), lib.shown.indices.contains(n - 1) else { return "!remove: a number of the shown playlist" }; lib.remove([lib.shown[n - 1].id], from: id)
-        case "new": guard !rest.isEmpty else { return "!new TITLE" }; lib.new(); lib.named(rest)
-        case "rename": let x = rest.components(separatedBy: " = "); guard x.count == 2, let l = list(x[0]), l.mine else { return "!rename PLAYLIST = TITLE" }; lib.naming = l.id; lib.named(x[1])
+            let key: String
+            switch lib.screen {
+            case .playlist(let id): key = id
+            case .artist: key = "artist"
+            case .search, .library: key = "search"
+            case .disc(let d): key = d.id
+            case .downloads: key = "downloads"
+            default: return "!no songs are shown"
+            }
+            if rest == "none" {
+                lib.sort(key, nil)
+            } else {
+                guard w.count > 1, let c = Column(rawValue: w[1]) else {
+                    return "!sort: " + Column.allCases.map(\.rawValue).joined(separator: ", ") + " or none"
+                }
+                lib.sort(key, Sort(by: c, up: w.last != "down"))
+            }
+        case "songs":
+            return lib.shown.enumerated().map {
+                "\($0 + 1)\t\($1.id)\t\($1.title)\t\($1.artist)\t\($1.released ?? "")\t\($1.plays ?? 0)\t\($1.time)"
+            }.joined(separator: "\n")
+        case "add":
+            guard w.count > 2, let n = Int(w[1]), lib.shown.indices.contains(n - 1),
+                let l = list(w.dropFirst(2).joined(separator: " "))
+            else { return "!add NUMBER PLAYLIST" }
+            lib.add([lib.shown[n - 1]], to: l.id)
+        case "remove":
+            guard case .playlist(let id) = lib.screen, let n = Int(rest), lib.shown.indices.contains(n - 1) else {
+                return "!remove: a number of the shown playlist"
+            }
+            lib.remove([lib.shown[n - 1].id], from: id)
+        case "new":
+            guard !rest.isEmpty else { return "!new TITLE" }
+            lib.new()
+            lib.named(rest)
+        case "rename":
+            let x = rest.components(separatedBy: " = ")
+            guard x.count == 2, let l = list(x[0]), l.mine else { return "!rename PLAYLIST = TITLE" }
+            lib.naming = l.id
+            lib.named(x[1])
         case "delete":
             // It cannot be taken back, so two of one name are not guessed between.
-            let same = lib.playlists.filter { $0.id == rest || $0.title.localizedCaseInsensitiveCompare(rest) == .orderedSame }.filter(\.mine)
+            let same = lib.playlists.filter {
+                $0.id == rest || $0.title.localizedCaseInsensitiveCompare(rest) == .orderedSame
+            }.filter(\.mine)
             guard let l = same.first else { return "!no such playlist: \(rest)" }
-            guard same.count == 1 else { return "!several are called so, give the id: " + same.map { "\($0.id) (\($0.tracks.count) songs, \($0.who?.name ?? ""))" }.joined(separator: ", ") }
+            guard same.count == 1 else {
+                return "!several are called so, give the id: "
+                    + same.map { "\($0.id) (\($0.tracks.count) songs, \($0.who?.name ?? ""))" }.joined(separator: ", ")
+            }
             lib.delete(l)
-        case "tabs": return lib.leaves.enumerated().map { "\($0 + 1)\t\($1 === lib.leaf ? "*" : " ")\t\(lib.sounds($1) ? "playing" : "still")\t\(lib.name($1))" }.joined(separator: "\n")
+        case "tabs":
+            return lib.leaves.enumerated().map {
+                "\($0 + 1)\t\($1 === lib.leaf ? "*" : " ")\t\(lib.sounds($1) ? "playing" : "still")\t\(lib.name($1))"
+            }.joined(separator: "\n")
         case "new-tab": lib.nav.new()
         case "reopen": lib.nav.reopen()
-        case "double": guard let n = Int(rest), lib.leaves.indices.contains(n - 1) else { return "!double NUMBER of tabs" }; lib.nav.double(lib.leaves[n - 1])
-        case "move": guard w.count == 3, let n = Int(w[1]), let m = Int(w[2]), lib.leaves.indices.contains(n - 1), lib.leaves.indices.contains(m - 1) else { return "!move NUMBER PLACE of tabs" }; lib.nav.move(lib.leaves[n - 1], to: m - 1)
-        case "tab", "shut": guard let n = Int(rest), lib.leaves.indices.contains(n - 1) else { return "!\(w[0]) NUMBER of tabs" }; if w[0] == "tab" { lib.select(lib.leaves[n - 1]) } else { lib.shut(lib.leaves[n - 1]) }
-        case "aside": guard let l = list(rest) else { return "!no such playlist: \(rest)" }; lib.aside(.playlist(l.id), name: l.title)
+        case "double":
+            guard let n = Int(rest), lib.leaves.indices.contains(n - 1) else { return "!double NUMBER of tabs" }
+            lib.nav.double(lib.leaves[n - 1])
+        case "move":
+            guard w.count == 3, let n = Int(w[1]), let m = Int(w[2]), lib.leaves.indices.contains(n - 1),
+                lib.leaves.indices.contains(m - 1)
+            else { return "!move NUMBER PLACE of tabs" }
+            lib.nav.move(lib.leaves[n - 1], to: m - 1)
+        case "tab", "shut":
+            guard let n = Int(rest), lib.leaves.indices.contains(n - 1) else { return "!\(w[0]) NUMBER of tabs" }
+            if w[0] == "tab" { lib.select(lib.leaves[n - 1]) } else { lib.shut(lib.leaves[n - 1]) }
+        case "aside":
+            guard let l = list(rest) else { return "!no such playlist: \(rest)" }
+            lib.aside(.playlist(l.id), name: l.title)
         case "back": lib.goBack()
         case "forward": lib.goForward()
         case "undo": lib.undo.undo()
         case "redo": lib.undo.redo()
-        case "download": let l = rest == "all" ? lib.playlists.filter(\.mine).flatMap(\.tracks) : list(rest)?.tracks; guard let l else { return "!no such playlist: \(rest)" }; Shelf.shared.want(Shelf.shared.missing(l))
-        case "files": return "\(Shelf.shared.have.count) in \(Shelf.folder.path), \(Shelf.shared.waiting.count) waiting, \(Shelf.shared.failed.count) refused"
+        case "download":
+            let l = rest == "all" ? lib.playlists.filter(\.mine).flatMap(\.tracks) : list(rest)?.tracks
+            guard let l else { return "!no such playlist: \(rest)" }
+            Shelf.shared.want(Shelf.shared.missing(l))
+        case "files":
+            return
+                "\(Shelf.shared.have.count) in \(Shelf.folder.path), \(Shelf.shared.waiting.count) waiting, \(Shelf.shared.failed.count) refused"
         case "play":
-            let n = w.count > 2 && list(rest) == nil ? Int(w.last!) : nil          // a title may end in a number
-            guard let l = list(n == nil ? rest : w[1..<(w.count - 1)].joined(separator: " ")) else { return "!no such playlist: \(rest)" }
+            let n = w.count > 2 && list(rest) == nil ? Int(w.last!) : nil  // a title may end in a number
+            guard let l = list(n == nil ? rest : w[1..<(w.count - 1)].joined(separator: " ")) else {
+                return "!no such playlist: \(rest)"
+            }
             let s = lib.songs(l.id)
-            if let n { guard s.indices.contains(n - 1) else { return "!it has \(s.count) songs" }; p.play(s[n - 1], from: s, .playlist(l.id)) } else { p.play(all: s, .playlist(l.id), shuffled: p.shuffle) }
-        case "show": guard let l = list(rest) else { return "!no such playlist: \(rest)" }; lib.open(.playlist(l.id))
+            if let n {
+                guard s.indices.contains(n - 1) else { return "!it has \(s.count) songs" }
+                p.play(s[n - 1], from: s, .playlist(l.id))
+            } else {
+                p.play(all: s, .playlist(l.id), shuffled: p.shuffle)
+            }
+        case "show":
+            guard let l = list(rest) else { return "!no such playlist: \(rest)" }
+            lib.open(.playlist(l.id))
         case "search": lib.query = rest
-        case "artist": guard let a = lib.find(lib.screen).artists.first(where: { $0.artist.name.localizedCaseInsensitiveContains(rest) }) else { return "!not among the artists found" }; lib.open(.artist(a.artist))
-        case "full": if rest == "off" { lib.whole = nil } else if rest == "song" { guard p.current != nil else { return "!nothing plays" }; lib.whole = .song } else { guard let l = list(rest) else { return "!no such playlist: \(rest)" }; lib.open(.playlist(l.id)); lib.whole = .playlist(l.id) }
-        case "save-added" where ["", "on", "off"].contains(rest): if !rest.isEmpty { Library.saves = rest == "on" }; return Library.saves ? "on" : "off"
-        case "genres" where ["", "on", "off"].contains(rest): if !rest.isEmpty { Genres.on = rest == "on"; if Genres.on { Genres.shared.want(lib.playlists.filter(\.mine).flatMap(\.tracks)) } }; return Genres.on ? "on" : "off"
+        case "artist":
+            guard
+                let a = lib.find(lib.screen).artists.first(where: {
+                    $0.artist.name.localizedCaseInsensitiveContains(rest)
+                })
+            else { return "!not among the artists found" }
+            lib.open(.artist(a.artist))
+        case "full":
+            if rest == "off" {
+                lib.whole = nil
+            } else if rest == "song" {
+                guard p.current != nil else { return "!nothing plays" }
+                lib.whole = .song
+            } else {
+                guard let l = list(rest) else { return "!no such playlist: \(rest)" }
+                lib.open(.playlist(l.id))
+                lib.whole = .playlist(l.id)
+            }
+        case "save-added" where ["", "on", "off"].contains(rest):
+            if !rest.isEmpty { Library.saves = rest == "on" }
+            return Library.saves ? "on" : "off"
+        case "genres" where ["", "on", "off"].contains(rest):
+            if !rest.isEmpty {
+                Genres.on = rest == "on"
+                if Genres.on { Genres.shared.want(lib.playlists.filter(\.mine).flatMap(\.tracks)) }
+            }
+            return Genres.on ? "on" : "off"
         case "refresh": lib.refresh(asked: true)
         default: return "!unknown: \(w.first ?? "")\n" + help
         }
-        let o: [String: Any] = ["song": p.current?.title ?? "", "artist": p.current?.artist ?? "", "id": p.current?.id ?? "", "playing": p.playing, "position": (p.place.seconds * 100).rounded() / 100, "length": p.place.length, "sounding": p.sounding, "kbps": p.kbps,
-                                "shuffle": p.shuffle, "repeat": p.again.rawValue, "volume": p.muted ? 0 : Int((p.volume * 100).rounded()), "like": p.current.map { l in switch lib.liking(l) { case .like: "like"; case .dislike: "dislike"; case .none: "none" } } ?? "", "account": lib.active?.name ?? "", "left": p.left, "fault": p.fault ?? "", "trouble": p.trouble?.report ?? "", "libraryFault": lib.fault ?? "", "notice": lib.notice ?? "", "shown": lib.shown.count, "loading": p.loading, "sleep": p.sleep.map { s in if case .at(let d, _) = s { d.formatted(.iso8601) } else { "song" } } ?? "off", "mini": Mini.shown, "alone": Mini.alone, "whole": lib.whole.map { $0 == .song ? "song" : "playlist" } ?? "", "queued": p.queued.map(\.title), "busy": lib.busy || lib.coming]
-        return String(decoding: (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data(), as: UTF8.self)
+        let o: [String: Any] = [
+            "song": p.current?.title ?? "", "artist": p.current?.artist ?? "", "id": p.current?.id ?? "",
+            "playing": p.playing, "position": (p.place.seconds * 100).rounded() / 100, "length": p.place.length,
+            "sounding": p.sounding, "kbps": p.kbps,
+            "shuffle": p.shuffle, "repeat": p.again.rawValue, "volume": p.muted ? 0 : Int((p.volume * 100).rounded()),
+            "like": p.current.map { l in
+                switch lib.liking(l) {
+                case .like: "like"
+                case .dislike: "dislike"
+                case .none: "none"
+                }
+            } ?? "", "account": lib.active?.name ?? "", "left": p.left, "fault": p.fault ?? "",
+            "trouble": p.trouble?.report ?? "", "libraryFault": lib.fault ?? "", "notice": lib.notice ?? "",
+            "shown": lib.shown.count, "loading": p.loading,
+            "sleep": p.sleep.map { s in if case .at(let d, _) = s { d.formatted(.iso8601) } else { "song" } } ?? "off",
+            "mini": Mini.shown, "alone": Mini.alone, "whole": lib.whole.map { $0 == .song ? "song" : "playlist" } ?? "",
+            "queued": p.queued.map(\.title), "busy": lib.busy || lib.coming,
+        ]
+        return String(
+            decoding: (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes]))
+                ?? Data(), as: UTF8.self)
     }
 }

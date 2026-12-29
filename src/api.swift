@@ -142,16 +142,16 @@ extension Fault {
     /// What the next question of the same account would only hear again.
     var hopeless: Bool {
         switch self {
-        case .slow, .signedOut, .shut: true
-        case .offline, .refused, .changed, .unwell: false
+        case .signedOut, .shut: true
+        case .offline, .slow, .refused, .changed, .unwell: false
         }
     }
     /// The account or the way to it is broken: that is told on the screen. A lost connection and a single song refused
     /// are not such.
     var grave: Bool {
         switch self {
-        case .offline, .refused, .unwell: false
-        case .slow, .changed, .signedOut, .shut: true
+        case .offline, .slow, .refused, .unwell: false
+        case .changed, .signedOut, .shut: true
         }
     }
 }

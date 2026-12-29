@@ -80,6 +80,10 @@ import AppKit
             // One just made has no number at YouTube for a moment.
             return l.flatMap { lib.isNew($0) ? nil : $0 }
         }
+        func none(_ n: String) -> String {
+            lib.playlists.contains { lib.isNew($0) && $0.title == n }
+                ? "!\(n) is being made at YouTube Music: in a moment" : "!no such playlist: \(n)"
+        }
         switch Port.common(w, lib) {
         case .say(let s): return s
         case .done: return status
@@ -271,19 +275,19 @@ import AppKit
             // It cannot be taken back, so two of one name are not guessed between.
             let same = lib.playlists.filter {
                 $0.id == rest || $0.title.localizedCaseInsensitiveCompare(rest) == .orderedSame
-            }.filter(\.mine)
-            guard let l = same.first else { return "!no such playlist: \(rest)" }
+            }.filter { $0.mine && !lib.isNew($0) }
+            guard let l = same.first else { return none(rest) }
             guard same.count == 1 else {
                 return "!several are called so, give the id: "
                     + same.map { "\($0.id) (\($0.tracks.count) songs, \($0.who?.name ?? ""))" }.joined(separator: ", ")
             }
             lib.delete(l)
         case "aside":
-            guard let l = list(rest) else { return "!no such playlist: \(rest)" }
+            guard let l = list(rest) else { return none(rest) }
             lib.aside(.playlist(l.id), name: l.title)
         case "download":
             let l = rest == "all" ? lib.playlists.filter(\.mine).flatMap(\.tracks) : list(rest)?.tracks
-            guard let l else { return "!no such playlist: \(rest)" }
+            guard let l else { return none(rest) }
             Shelf.shared.want(Shelf.shared.missing(l))
         case "files":
             return
@@ -291,7 +295,7 @@ import AppKit
         case "play":
             let n = w.count > 2 && list(rest) == nil ? Int(w.last!) : nil  // a title may end in a number
             guard let l = list(n == nil ? rest : w[1..<(w.count - 1)].joined(separator: " ")) else {
-                return "!no such playlist: \(rest)"
+                return none(rest)
             }
             let s = lib.songs(l.id)
             if let n {
@@ -301,7 +305,7 @@ import AppKit
                 p.play(all: s, .playlist(l.id), shuffled: p.shuffle)
             }
         case "show":
-            guard let l = list(rest) else { return "!no such playlist: \(rest)" }
+            guard let l = list(rest) else { return none(rest) }
             lib.open(.playlist(l.id))
         case "search": lib.search(rest)
         case "artist":
@@ -318,7 +322,7 @@ import AppKit
                 guard p.current != nil else { return "!nothing plays" }
                 lib.whole = .song
             } else {
-                guard let l = list(rest) else { return "!no such playlist: \(rest)" }
+                guard let l = list(rest) else { return none(rest) }
                 lib.open(.playlist(l.id))
                 lib.whole = .playlist(l.id)
             }

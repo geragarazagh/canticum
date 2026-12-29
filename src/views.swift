@@ -3,6 +3,7 @@ import SwiftUI
 struct Cover: View {
     let url: String?, side: CGFloat
     @State private var image: NSImage? = nil
+    @State private var of: String? = nil  // whose picture that is
     init(url: String?, side: CGFloat) {
         self.url = url
         self.side = side
@@ -23,8 +24,9 @@ struct Cover: View {
             shape.strokeBorder(.primary.opacity(0.18), lineWidth: 0.5)
         )
         .task(id: Pictures.Wish(url: url, px: px)) {
-            // bigger letters: the small one stands till the big one comes
-            image = Pictures.shared.ready(url, px) ?? image
+            // Bigger letters: the small one stands until the big one comes; another song's never does.
+            image = Pictures.shared.ready(url, px) ?? (of == url ? image : nil)
+            of = url
             if let i = await Pictures.shared.wait(url, px) { image = i }
         }
         .accessibilityHidden(true)
@@ -188,7 +190,7 @@ struct ListMenu: View {
         switch state {
         case .no: Button("Download", systemImage: "arrow.down.circle") { shelf.want(shelf.missing(p.tracks)) }
         case .on: Button("Stop Download", systemImage: "stop.circle") { shelf.cancel(p.tracks) }
-        case .stopped: Button("Go On Downloading", systemImage: "arrow.down.circle") { shelf.go() }
+        case .stopped: Button("Go On Downloading", systemImage: "arrow.down.circle") { shelf.goOn(p.tracks) }
         case .yes:
             if !p.tracks.isEmpty {
                 Button("Remove Downloads", systemImage: "trash") { shelf.remove(Set(p.tracks.map(\.video)), lib.undo) }
@@ -450,7 +452,8 @@ struct SongTable: View {
         return cell(t, .title) {
             HStack(spacing: 10) {
                 Button {
-                    now ? p.press() : p.play(t, from: line, source)
+                    // The same song in another list: a press begins this one.
+                    p.current?.id == t.id ? p.press() : p.play(t, from: line, source)
                 } label: {
                     // On an album every cover would be the same: its number stands there, and turns into the sign under
                     // the pointer.

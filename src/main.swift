@@ -126,8 +126,9 @@ struct Root: View {
         window.orderOut(nil)
         Task {
             if let telling { _ = try? await within(3) { await telling.value } }
-            await finish(lib.changes) { await self.lib.settled() }
-            NSApp.reply(toApplicationShouldTerminate: true)
+            let go = await finish(lib.changes) { await self.lib.settled() }
+            if !go { window.makeKeyAndOrderFront(nil) }
+            NSApp.reply(toApplicationShouldTerminate: go)
         }
         return .terminateLater
     }

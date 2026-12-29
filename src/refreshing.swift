@@ -32,6 +32,7 @@ extension Library {
                 }
             }
             var why: Error?
+            let odd = Odd()
             var fresh: [Playlist] = []
             for p in people.map({ Person($0.id) }) {
                 // One Google has signed out keeps what is known of it until it is signed in anew.
@@ -44,12 +45,16 @@ extension Library {
                     // song taken out came back on the screen). So a list that disagrees soon after a change made here
                     // is asked for again before it is believed.
                     let old = sure.filter { $0.who == p }
-                    var l = try await read(p, all)
-                    for _ in 0..<3 where changed > .now - 20 && !changing && places(l) != places(old) {
+                    var l = try await read(p, all, odd)
+                    for _ in 0..<3
+                    where changed > .now - 20 && !changing
+                        && (places(l) != places(old) || names(l) != names(old))
+                    {
                         try await Task.sleep(for: .seconds(3))
-                        l = try await read(p, all)
+                        l = try await read(p, all, odd)
                     }
                     fresh += l
+                    if why == nil { why = await odd.fault }
                 } catch is CancellationError { return } catch {
                     why = why ?? error
                     fresh += sure.filter { $0.who == p }
@@ -69,7 +74,8 @@ extension Library {
             filling = Set(part.compactMap(\.who))
             // A song new in one's playlists, wherever it was added, is saved to the disk by itself; those there before
             // wait for the button.
-            let had = Set(sure.map(\.id))
+            // (One without its size has not been read yet.)
+            let had = Set(sure.filter { $0.size != nil || !$0.tracks.isEmpty }.map(\.id))
             let before = Set(sure.flatMap(\.tracks).map(\.video))
             let new = fresh.filter { $0.takes && had.contains($0.id) }.flatMap(\.tracks).filter {
                 !before.contains($0.video)
@@ -134,7 +140,7 @@ extension Library {
         default: true
         }
     }
-    private func read(_ p: Person, _ all: Bool) async throws -> [Playlist] {
+    private func read(_ p: Person, _ all: Bool, _ odd: Odd) async throws -> [Playlist] {
         let y = YouTube.shared
         let known = Dictionary(sure.filter { $0.who == p }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let start = Date.now
@@ -171,7 +177,9 @@ extension Library {
                         // One that cannot be read (somebody else's, closed since; a form not known here) stands as it
                         // was and does not hold up the others.
                         switch f {
-                        case .refused, .changed: return (i, old?.tracks ?? [], old?.privacy, old?.size)
+                        case .refused, .changed:
+                            if q.own != false || q.isLiked { await odd.put(f) }  // one's own: that is told
+                            return (i, old?.tracks ?? [], old?.privacy, old?.size)
                         default: throw f
                         }
                     }
@@ -195,6 +203,11 @@ extension Library {
         }
         return l
     }
+    /// What was wrong with a playlist that did not hold up the others.
+    private actor Odd {
+        private(set) var fault: Fault?
+        func put(_ f: Fault) { fault = fault ?? f }
+    }
     private actor Seen {
         var privacy: String?, size: String?
         func put(_ p: String?, _ s: String?) {
@@ -206,6 +219,9 @@ extension Library {
         Disk.write(Dictionary(uniqueKeysWithValues: has.map { ($0.key.id, $0.value) }), hasFile)
     }
     /// Liked Music by its songs alone: the number of a place there is YouTube's own business.
+    private func names(_ l: [Playlist]) -> [String] {
+        l.sorted { $0.id < $1.id }.map { $0.title + " " + ($0.privacy ?? "") }
+    }
     private func places(_ l: [Playlist]) -> [[String]] {
         l.sorted { $0.id < $1.id }.map { p in [p.id] + p.tracks.map { p.isLiked ? $0.video : $0.id } }
     }

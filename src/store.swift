@@ -194,13 +194,15 @@ import Observation
         if gone.isEmpty {
             // Nothing more can be brought; none of it is here, though: YouTube refuses these.
             let here = l.contains { have[$0.video] != nil }
-            return here || l.isEmpty ? .yes : .stopped(l.compactMap { failed[$0.video] }.first ?? "")
+            return here || l.isEmpty ? .yes : .stopped("YouTube Music does not give these songs.")
         }
         let v = Set(waiting.map(\.video))
         // one song of it on its way is not the list on its way
         guard gone.allSatisfy({ v.contains($0.video) }) else { return .no }
         return stalled.map(Keeping.stopped) ?? .on(Double(l.count - gone.count) / Double(max(1, l.count)))
     }
+    /// After a stop: the line again, and those YouTube would not give.
+    func goOn(_ l: [Track]) { if missing(l).isEmpty { want(l.filter { failed[$0.video] != nil }) } else { go() } }
     func want(_ l: [Track]) {
         for t in l { failed[t.video] = nil }
         var known = Set(waiting.map(\.video))
@@ -236,7 +238,7 @@ import Observation
     /// file is called.
     func know(_ all: () -> [Track]) {
         // One read off its file's name has no cover: it is put right when a list that knows it has come.
-        func bare(_ s: Saved) -> Bool { s.track?.art == nil || s.track?.explicit == nil }
+        func bare(_ s: Saved) -> Bool { s.track?.art == nil }
         guard have.values.contains(where: { bare($0) || $0.size == nil }) else { return }
         let by = Dictionary(all().map { ($0.video, $0) }, uniquingKeysWith: { a, _ in a })
         for (v, s) in have where s.track == nil || s.size == nil || (bare(s) && by[v] != nil) {

@@ -4,13 +4,12 @@ extension Library {
     // MARK: changing
 
     /// Something to be changed at YouTube, in the name of `p`. `what` is said of it if it fails, and `back` takes it
-    /// off
-    /// the screen again, where the playlists themselves (`arrived`) are not all of it.
+    /// off the screen again, where the playlists themselves (`arrived`) are not all of it.
     func change(
         _ what: String, _ p: Person?, back: @escaping @MainActor () -> Void = {},
         _ work: @escaping @MainActor () async throws -> Void
     ) {
-        changes.make(what, by: p?.id ?? "", back: back) { [self] in
+        changes.make(what, line: p?.id ?? "", back: back) { [self] in
             defer { changed = .now }
             try await work()
         }

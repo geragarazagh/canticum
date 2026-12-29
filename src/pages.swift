@@ -319,7 +319,7 @@ private struct SaveTool: View {
                 asked()
                 shelf.want(shelf.missing(songs))
             case .on: shelf.cancel(songs)
-            case .stopped: shelf.go()
+            case .stopped: shelf.goOn(songs)
             case .yes: NSWorkspace.shared.activateFileViewerSelecting(songs.compactMap { shelf.file($0.video)?.url })
             }
         } label: {

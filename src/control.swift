@@ -39,6 +39,7 @@ import AppKit
           download PLAYLIST | download all | files
           log [on|off]              every song heard and what was done is written down on this Mac, for stats; off at first
           save-songs [on|off]       a song liked or put into a playlist is saved to the disk by itself; off at first
+          artist-language [LANGUAGES|default]      what artists are told of in, the first that has a text (ru uk); default: the languages of the Mac
           save-added [on|off]       a song added to a playlist goes into the library too; off at first
           genres [on|off]           for the statistics the names of songs and artists are looked up at Apple and MusicBrainz; off at first
           refresh
@@ -412,6 +413,9 @@ import AppKit
         case "save-added" where ["", "on", "off"].contains(rest):
             if !rest.isEmpty { Library.saves = rest == "on" }
             return Library.saves ? "on" : "off"
+        case "artist-language":
+            if !rest.isEmpty { YouTube.tongues = rest == "default" ? nil : w.dropFirst().map { $0.lowercased() } }
+            return YouTube.tongues?.joined(separator: " ") ?? "default"
         case "genres" where ["", "on", "off"].contains(rest):
             if !rest.isEmpty {
                 Genres.on = rest == "on"

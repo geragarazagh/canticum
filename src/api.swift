@@ -150,7 +150,8 @@ struct ArtistPage: Sendable {
     struct Discs: Sendable { var all: [Disc] = [], more: (id: String, key: String)? }
     var photo: String? { art }
     /// What is told of an artist. The text is Wikipedia's or the artist's own.
-    struct About: Sendable { var text = "", face: String?, audience: String?, names: [String] = [] }
+    /// `late`: a text in a language that stands after English in the list of those chosen.
+    struct About: Sendable { var text = "", late = "", face: String?, audience: String?, names: [String] = [] }
 }
 
 /// YouTube's years, whatever calendar the Mac keeps.
@@ -841,7 +842,8 @@ actor YouTube: Wire {
     struct Found: Sendable {
         var artists: [ArtistPage] = [], discs: [Disc] = [], songs: [Track] = [], lists: [Disc] = []
     }
-    /// `casts`: podcasts as well, for an account that follows any.
+    /// `casts`: the account follows podcasts, so they stand before the playlists; for all others after the first three,
+    /// where they are still seen without a scroll, or nobody would find a first one.
     func search(_ q: String, casts: Bool = false) async throws -> Found {
         // The numbers are the site's own filters «Artists», «Albums» and «Songs», then «Community playlists» and
         // «Featured playlists».
@@ -862,12 +864,13 @@ actor YouTube: Wire {
         async let s = rows("I")
         async let c = rows("EA")
         async let y = rows("Dg")
-        async let p = casts ? rows("JQ") : []
+        async let p = rows("JQ")
+        let shows = ((try? await p) ?? []).prefix(5).compactMap(show)
+        let decks = ((try? await c) ?? []).compactMap(deck) + ((try? await y) ?? []).compactMap(deck)
         return Found(
             artists: try await a.compactMap(face), discs: try await d.compactMap(disc),
             songs: try await s.compactMap(track),
-            lists: ((try? await p) ?? []).prefix(5).compactMap(show) + ((try? await c) ?? []).compactMap(deck)
-                + ((try? await y) ?? []).compactMap(deck))
+            lists: decks.prefix(casts ? 0 : 3) + shows + decks.dropFirst(casts ? 0 : 3))
     }
     /// A song by its number alone, as the site puts it into its queue.
     func song(_ video: String) async throws -> Track {
@@ -906,6 +909,7 @@ actor YouTube: Wire {
         page.about = await told
         page.about.audience = head["monthlyListenerCount"].text.isEmpty ? nil : head["monthlyListenerCount"].text
         if page.about.text.isEmpty { page.about.tell(head["description"].text) }
+        if page.about.text.isEmpty { page.about.text = page.about.late }
         // Songs of playlists have the name as the artist writes it, the page may have it turned into Latin letters
         // (Валентин Стрыкало, Valentin Strykalo).
         if !en.isEmpty, !page.about.names.contains(a.name) { page.artist.name = en }
@@ -938,27 +942,42 @@ actor YouTube: Wire {
         return h["musicImmersiveHeaderRenderer"].v != nil
             ? h["musicImmersiveHeaderRenderer"] : h["musicVisualHeaderRenderer"]
     }
-    /// The text in Russian, or else in Ukrainian (the English one is on the page itself), and the avatar, which only
-    /// the ordinary YouTube has.
+    /// The languages an artist is told of in, the first that has a text; nil: the Mac's own, in their order
+    /// (`canticum-cli artist-language`).
+    static var tongues: [String]? {
+        get { settings.stringArray(forKey: "tongues") }
+        set { settings.set(newValue, forKey: "tongues") }
+    }
+    /// The text in the languages chosen (the English one is on the page itself), and the avatar, which only the
+    /// ordinary YouTube has.
     /// The page waits for it no longer than three seconds, and does without what did not come.
     private func about(_ id: String) async -> ArtistPage.About {
         func page(_ hl: String) async -> J? {
             try? await within(3) { try await Self.head(self.music("browse", ["browseId": id], hl: hl)) }
         }
-        // In the first language of this Mac that is not English, wherever English stands among them: who reads another
-        // tongue is told in it, and the English text is on the page itself.
-        let tongues = Locale.preferredLanguages.compactMap { $0.split(separator: "-").first.map(String.init) }.filter {
-            $0 != "en"
-        }.reduce(into: [String]()) { if !$0.contains($1), $0.count < 2 { $0.append($1) } }
+        // Two languages besides English, which is on the page itself. Those that stand after it in the list are asked
+        // too: a name is written there as the artist writes it, and their text is told where there is no English one.
+        let all = (Self.tongues ?? Locale.preferredLanguages).compactMap {
+            $0.split(separator: "-").first.map(String.init)
+        }
+        let before = Set(all.prefix { $0 != "en" })
+        let tongues = all.filter { $0 != "en" }.reduce(into: [String]()) {
+            if !$0.contains($1), $0.count < 2 { $0.append($1) }
+        }
         async let one = tongues.isEmpty ? nil : page(tongues[0])
         async let two = tongues.count < 2 ? nil : page(tongues[1])
         async let face = try? within(3) { try await self.face(id) }
         var a = ArtistPage.About()
         a.face = await face ?? nil
-        for h in [await one, await two] {
-            if let h {
-                a.names.append(h["title"].text.trimmingCharacters(in: .whitespaces))
-                if a.text.isEmpty { a.tell(h["description"].text) }
+        for (n, h) in [await one, await two].enumerated() {
+            guard let h else { continue }
+            a.names.append(h["title"].text.trimmingCharacters(in: .whitespaces))
+            var t = ArtistPage.About()
+            t.tell(h["description"].text)
+            if before.contains(tongues[n]) {
+                if a.text.isEmpty { a.text = t.text }
+            } else if a.late.isEmpty {
+                a.late = t.text
             }
         }
         return a

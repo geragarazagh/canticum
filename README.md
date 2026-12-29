@@ -6,7 +6,7 @@ YouTube Music client for Mac: playlists, albums, lyrics and a queue in a native 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/scene.webp"><img src="docs/scene-light.webp" width="830" alt="The Open Goldberg Variations in Canticum, the Aria playing: Bach recorded by Kimiko Ishizaka and given to the public domain, as the page itself tells. The account is Bach’s, his playlists are Insomnia, Coffee, Sundays and Canons, and the sleep timer is on"></picture>
 
-Apple silicon. Unofficial: not affiliated with Google.
+Apple silicon. Needs a Google account. Unofficial: not affiliated with Google.
 
 ## Install
 

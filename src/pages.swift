@@ -107,7 +107,7 @@ struct SongLine: View {
         HStack(spacing: 10) {
             Button { now ? p.press() : p.play(t, from: songs, source) } label: { PlayCover(t: t, side: z(38), over: over, now: now) }.buttonStyle(.plain).hand().accessibilityLabel(now && p.playing ? "Pause" : "Play")
             VStack(alignment: .leading, spacing: 1) {
-                Text(t.title).font(.system(size: z(13), weight: now ? .semibold : .regular)).foregroundStyle(now ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)).lineLimit(1)
+                HStack(spacing: z(5)) { Text(t.title).font(.system(size: z(13), weight: now ? .semibold : .regular)).foregroundStyle(now ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)).lineLimit(1); Explicit(t: t, size: z(12)) }
                 Text(t.artist).font(.system(size: z(12))).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -223,7 +223,7 @@ struct QueueView: View {
                 ForEach(l) { t in
                     HStack(spacing: 10) {
                         Cover(url: t.art, side: z(32))
-                        VStack(alignment: .leading, spacing: 1) { Text(t.title).font(.system(size: z(13))).lineLimit(1); Text(t.artist).font(.system(size: z(12))).foregroundStyle(.secondary).lineLimit(1) }
+                        VStack(alignment: .leading, spacing: 1) { HStack(spacing: z(5)) { Text(t.title).font(.system(size: z(13))).lineLimit(1); Explicit(t: t, size: z(12)) }; Text(t.artist).font(.system(size: z(12))).foregroundStyle(.secondary).lineLimit(1) }
                         Spacer(minLength: 0)
                     }.padding(.vertical, 1).opacity(p.refused[t.video] == nil ? 1 : 0.4).contentShape(.rect)
                 }.onMove { a, b in lib.queued("Move in Queue") { p.moveQueue(a, b) } }.dropDestination(for: Drawn.self) { d, i in lib.queued("Add to Queue") { p.put(d.map(\.song), at: i) } }

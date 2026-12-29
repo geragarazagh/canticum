@@ -24,6 +24,7 @@ struct Track: Codable, Hashable, Identifiable, Sendable {
     var released: String?           // «1979-07-27», or the year alone where YouTube gives no day
     var plays: Int?                 // as YouTube Music counts them: every version of the song together
     var number: Int?                // its place on its album, where it was read from one
+    var explicit: Bool?             // as YouTube Music marks it
     // YouTube repeats the same place numbers in different playlists (seen 2026-12-25), so a place is known by both.
     var id: String { entry.map { (list ?? "") + "/" + $0 } ?? video }
     var artist: String { artists.map(\.name).joined(separator: ", ") }
@@ -545,7 +546,7 @@ actor YouTube {
         // «artist, artist • album • year»
         let line = r["longBylineText"].runs, who = Array(line.prefix { $0["text"].string != " • " }), album = line.first { $0["navigationEndpoint"]["browseEndpoint"]["browseId"].string?.hasPrefix("MPRE") == true }
         return Track(video: video, title: r["title"].text, artists: names(who).filter { !$0.name.isEmpty }, seconds: r["lengthText"].text.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }, art: art(r["thumbnail"]),
-                     album: album?["text"].string, albumID: album?["navigationEndpoint"]["browseEndpoint"]["browseId"].string)
+                     album: album?["text"].string, albumID: album?["navigationEndpoint"]["browseEndpoint"]["browseId"].string, explicit: strong(r["badges"]))
     }
     /// The same in what the account has saved.
     func search(_ q: String, in who: Person) async throws -> Found {
@@ -668,7 +669,7 @@ actor YouTube {
         guard let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].string else {
             guard let v = r["navigationEndpoint"]["watchEndpoint"]["videoId"].string else { return nil }
             let who = names(sub.runs).filter { $0.id != nil }
-            return .song(Track(video: v, title: title, artists: who.isEmpty ? [Artist(name: sub.text)] : who, seconds: 0, art: pic))
+            return .song(Track(video: v, title: title, artists: who.isEmpty ? [Artist(name: sub.text)] : who, seconds: 0, art: pic, explicit: strong(r["subtitleBadges"])))
         }
         if id.hasPrefix("UC") { return .star(Star(artist: Artist(name: title, id: id), art: pic, sub: sub.text)) }
         guard id.hasPrefix("MPRE") || id.hasPrefix("VL") else { return nil }
@@ -690,8 +691,9 @@ actor YouTube {
         let album = words.first { $0["navigationEndpoint"]["browseEndpoint"]["browseId"].string?.hasPrefix("MPREb") == true }
         return Track(video: video, entry: r["playlistItemData"]["playlistSetVideoId"].string, title: column(r, 0).text, artists: artists, seconds: secs, art: art(r["thumbnail"]), saveToken: save,
                      album: album?["text"].string, albumID: album?["navigationEndpoint"]["browseEndpoint"]["browseId"].string,
-                     plays: words.compactMap { $0["text"].string }.first { $0.hasSuffix(" plays") }.flatMap(count))
+                     plays: words.compactMap { $0["text"].string }.first { $0.hasSuffix(" plays") }.flatMap(count), explicit: strong(r["badges"]))
     }
+    private func strong(_ badges: J) -> Bool? { badges.all("iconType").contains { $0.string == "MUSIC_EXPLICIT_BADGE" } ? true : nil }
 }
 
 extension ArtistPage.About {

@@ -242,7 +242,7 @@ struct SongTable: View {
                 .buttonStyle(.plain).hand().accessibilityLabel(now && p.playing ? "Pause" : "Play")
                 VStack(alignment: .leading, spacing: 1) {
                     // The accent colour would vanish on the selected row.
-                    Text(t.title).fontWeight(now ? .semibold : .regular).foregroundStyle(now && !lib.picked.contains(t.id) ? AnyShapeStyle(.tint) : p.refused[t.video] != nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary)).lineLimit(1).help(p.refused[t.video] ?? "")
+                    HStack(spacing: z(5)) { Text(t.title).fontWeight(now ? .semibold : .regular).foregroundStyle(now && !lib.picked.contains(t.id) ? AnyShapeStyle(.tint) : p.refused[t.video] != nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary)).lineLimit(1).help(p.refused[t.video] ?? ""); Explicit(t: t, size: z(12)) }
                     if narrow, kind != .artist, !album { Text(t.artist).font(.system(size: z(11))).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 if p.queued.contains(where: { $0.id == t.id }) { Image(systemName: "text.line.first.and.arrowtriangle.forward").font(.system(size: z(11))).foregroundStyle(.secondary).help("Plays next") }
@@ -346,6 +346,11 @@ struct ShuffleKey: View {
     }
 }
 
+/// The sign of an explicit song after its name, as in Apple Music.
+struct Explicit: View {
+    var t: Track, size: CGFloat, ink = AnyShapeStyle(.secondary)
+    var body: some View { if t.explicit == true { Image(systemName: "e.square.fill").font(.system(size: size)).foregroundStyle(ink).help("Explicit").accessibilityLabel("Explicit") } }
+}
 /// The player's row in a narrow window: its keys stand closer.
 extension EnvironmentValues { @Entry var tight = false }
 /// One key of the player's row: lit while it is on.
@@ -428,7 +433,7 @@ struct Bar: View {
                 if let t = p.current {
                     Cover(url: t.art, side: c(38))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(t.title).font(.system(size: c(13), weight: .semibold)).lineLimit(1)
+                        HStack(spacing: c(5)) { Text(t.title).font(.system(size: c(13), weight: .semibold)).lineLimit(1); Explicit(t: t, size: c(12)) }
                         Text(p.fault ?? t.artist).font(.system(size: c(12))).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }

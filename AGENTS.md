@@ -4,8 +4,11 @@ A YouTube Music player for macOS 27 in Swift 6 and SwiftUI, with no web page in 
 
 ## Where things are
 
-- `kit/`: what Canticum shares with [Vidimus](https://github.com/geragarazagh/vidimus), the same files in both; a change goes into both. `nav.swift` tabs, back and forward; `windows.swift`; `shell.swift` keys, mouse, menus; `parts.swift` motion, zoom, the strip of tabs, buttons, the picture viewer; `reading.swift` text with links; `accounts.swift` the accounts and Google's sign-in; `solver.swift` with `kit/solver` (yt-dlp's) the two puzzles that lock the sound; `updates.swift` Sparkle.
-- `src/api.swift`: every request to YouTube Music. `player.swift`: the queue, the shuffle, the sound. `store.swift`: songs as files in Music/Canticum, release dates and plays. `library.swift`: playlists, search, accounts, every change with its undo. `more.swift`: Home, lyrics, what is told to a watch history.
+- `kit/src`: what Canticum shares with [Vidimus](https://github.com/geragarazagh/vidimus), the same files in both; a change goes into both. `host.swift` says what the kit asks of an app, and the compiler tells what one lacks. `nav.swift` tabs, back and forward; `windows.swift`; `shell.swift` keys, mouse, menus, the quit; `parts.swift` motion, zoom, the strip of tabs, buttons, the picture viewer; `reading.swift`, `textmenu.swift` text with links; `words.swift` pictures and files asked for without an account, a word for a moment.
+- In the kit too: `google.swift`, one question to YouTube, its signature and everything that can go wrong with it (`Fault`), its JSON (`J`); `session.swift` the accounts and their sign-ins in the Keychain, `signin.swift` Google's own page in a window, `account.swift` the picture at the top right; `solver.swift` with `kit/solver` (yt-dlp's), the two puzzles that lock YouTube's whole files, `pieces.swift` such a file as a list of its pieces; `changes.swift` what is changed at YouTube, one after another; `disk.swift` files and settings; `port.swift` the way from a terminal to the open app; `updates.swift` Sparkle.
+- `src/api.swift`: what is asked of YouTube Music and how the answers are read.
+- `player.swift`: the sound; `queue.swift`: what comes after what, a thing by itself; `seam.swift`: where a song's own sound begins and ends, so that one follows the other without a gap. `store.swift`: songs as files in Music/Canticum, release dates and plays.
+- `library.swift`: the one object the window shows, and what it comes back to at the next launch. What it does lies in files by topic: `refreshing.swift` the playlists read, `sorting.swift`, `going.swift` screens and links, `finding.swift` search, albums and artists, `editing.swift` playlists changed, `keeping.swift` likes, saved albums, artists followed, `people.swift` the accounts, `more.swift` Home, lyrics, what is told to a watch history. `screens.swift`: what a tab can show.
 - `views.swift`, `sidebar.swift`, `pages.swift`, `artist.swift`, `full.swift`, `mini.swift`: the window, the whole screen, the small player. `journal.swift`, `stats.swift`, `genres.swift`: what was listened to. `control.swift`: `canticum-cli`.
 
 ## Build
@@ -23,3 +26,7 @@ A YouTube Music player for macOS 27 in Swift 6 and SwiftUI, with no web page in 
 - The cookies of an account live in the Keychain, and no page is ever opened with them.
 - The journal of what was listened to stays on the Mac. Names of songs and artists go to Apple and MusicBrainz only after `canticum-cli genres on`.
 - When YouTube changes, the error names the line that did not understand it («changed at api.swift:…»); yt-dlp and ytmusicapi usually have the new form first, and the solver's two files are yt-dlp's.
+- A file the app keeps is read and written by `Disk` alone. A new field of a kept type is optional or has a default of its own, or the older file cannot be read; one that cannot be read is put aside as NAME.damaged.json before it is written anew.
+- What is changed at YouTube goes through `changes`, with what takes it off the screen again: never by a task of its own, or two quick presses may arrive the other way round.
+- `swift-format` with `.swift-format` before a commit.
+- `Queue` says itself what must stay true of it (`fault`); whoever changes it tries it with random presses.

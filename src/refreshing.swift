@@ -149,8 +149,8 @@ extension Library {
         async let albums = y.albums(p)
         async let stars = y.stars(p)
         async let records = y.records(p)
-        // Seldom changed, and a long list of uploads is many questions: with the long lists, once an hour or when asked.
-        async let shows = all ? y.shows(p) : nil
+        async let shows = y.shows(p)
+        // Seldom changed, and a long list of them is many questions: with the long lists, once an hour or when asked.
         async let uploads = all ? y.uploads(p) : nil
         var l = try await y.playlists(p)
         // The first time they are shown before their songs have come.
@@ -211,7 +211,7 @@ extension Library {
         if let a = try? await albums { h.albums = a }
         if let s = try? await stars { h.stars = s }
         if let r = try? await records { h.records = r }
-        if let s = try? await shows ?? nil { h.casts = s }
+        if let s = try? await shows { h.casts = s }
         // So soon after a change YouTube may still tell the old ones.
         if !changing, changed < start - 20, !Task.isCancelled, has[p] != h {
             has[p] = h

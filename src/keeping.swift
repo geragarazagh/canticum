@@ -149,6 +149,7 @@ extension Library {
             change("\(t.title) was not deleted.", p) { [self] in
                 try await YouTube.shared.unload(k, p)
                 done(id) { $0.removeAll { $0.video == t.video } }
+                lose(t.video)
             }
         }
         picked.subtract(songs.map(\.id))

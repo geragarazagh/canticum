@@ -278,8 +278,8 @@ struct Root: View {
         // in a field ⌘ and an arrow go along the text
         case #selector(next), #selector(previous): return !typing && player.current != nil
         case #selector(shuffle):
-            i.state = player.shuffle ? .on : .off
-            return true
+            i.state = player.deals ? .on : .off
+            return player.source?.isCast != true
         case #selector(sleep(_:)): return true
         case #selector(mini):
             i.title = Mini.shown ? "Switch from MiniPlayer" : Mini.alone ? "Show Canticum" : "Switch to MiniPlayer"

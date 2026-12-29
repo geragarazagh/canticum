@@ -579,9 +579,11 @@ struct Rounds: Codable, Sendable {
     }
     func play(all songs: [Track], _ from: Source, shuffled: Bool) {
         // of what was found the first is the likeliest one
+        // Episodes go in their order, and what was chosen for the music stays.
+        let shuffled = shuffled && !from.isCast
         let l = shuffled && !from.isAlone ? rounds.order(songs, Self.round(from), without: pale) : songs
         guard let t = (shuffled ? l.first(where: fine) : nil) ?? l.first else { return }
-        shuffle = shuffled
+        if !from.isCast { shuffle = shuffled }
         play(t, from: songs, from, began: "list")
     }
     func toggle() {
@@ -836,7 +838,7 @@ struct Rounds: Codable, Sendable {
         shuffle = on
         round2 = nil
         defer { changed?() }
-        guard current != nil else { return }
+        guard current != nil, source?.isCast != true else { return }
         line.reorder(
             dealt: deals ? rounds.order(line.list, round, first: line.here, without: pale) : nil, with: current)
         prepare()

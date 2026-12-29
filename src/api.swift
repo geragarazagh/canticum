@@ -615,8 +615,7 @@ actor YouTube: Wire {
         // Both forms YouTube Music has for a further page: a shelf's and a playlist's.
         let s = j.all("musicShelfContinuation").first
         let rows = s?["contents"].array ?? j.all("continuationItems").first?.array ?? []
-        if rows.isEmpty { throw Fault.odd() }  // a list cut short must not pass for the whole
-        return (
+        return (  // none: a list of just so many pages promises one more, and it is empty
             cast(rows, of: p.disc.isShow ? p.disc : nil, by: p.artists),
             s.flatMap(Self.next) ?? rows.last?.all("continuationCommand").first?["token"].string
         )

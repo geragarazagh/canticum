@@ -240,7 +240,8 @@ struct DiscView: View {
             songs: lib.sifted(lib.songs(disc)), all: lib.songs(disc), source: .disc(disc.id),
             kind: disc.isCast ? .show(own: disc.isShow) : .disc(album: disc.isAlbum),
             under: lib.sift.isEmpty && !disc.isCast ? disc.id : nil,
-            more: page.more == nil ? nil : { lib.moreEpisodes(disc) }, stopped: disc.isCast ? sleeve.short : nil,
+            more: page.more == nil ? nil : { lib.moreEpisodes(disc) }, stopped: sleeve.cut, ready: sleeve.opened,
+            hungry: !lib.sift.isEmpty,
             again: { lib.moreEpisodes(disc, again: true) }
         ) { head }.onGeometryChange(for: CGFloat.self) {
             $0.size.width
@@ -271,7 +272,7 @@ struct DiscView: View {
                     Text([page.line, page.length].filter { !$0.isEmpty }.joined(separator: " • ")).font(
                         .system(size: z(13))
                     ).foregroundStyle(.secondary)
-                    if let why = sleeve.short, !disc.isCast {
+                    if let why = sleeve.short {
                         Text(why).font(.system(size: z(13))).foregroundStyle(.secondary)
                     }
                     if !close { buttons(d, songs).padding(.top, 8) }
@@ -310,7 +311,7 @@ struct DiscView: View {
             }
             // Of a podcast only what one will hear: an episode by its own menu.
             if !songs.isEmpty, !d.isCast { SaveTool(songs: songs) { lib.shelve(d) } }
-            if !sleeve.opened, !disc.isCast || songs.isEmpty { ProgressView().controlSize(.small) }
+            if !sleeve.opened, !disc.isCast || page.more == nil { ProgressView().controlSize(.small) }
         }.fixedSize()
     }
 }
@@ -344,6 +345,7 @@ struct Scrolled<H: View>: View {
     var songs: [Track], all: [Track], source: Source, kind: SongTable.Kind
     var under: String?  // the playlist whose like stand under the songs
     var more: (() -> Void)?  // the list has more of them: asked for when its end is near
+    var ready: Bool, hungry: Bool  // it may be asked for more; all of it is wanted, however far its end is
     var stopped: String?, again: () -> Void  // why they did not come, told where they would stand
     @State private var near = false
     @ViewBuilder var top: H
@@ -352,11 +354,14 @@ struct Scrolled<H: View>: View {
     @State private var head: CGFloat = 0
     init(
         songs: [Track], all: [Track], source: Source, kind: SongTable.Kind, under: String? = nil,
-        more: (() -> Void)? = nil, stopped: String? = nil, again: @escaping () -> Void = {},
+        more: (() -> Void)? = nil, stopped: String? = nil, ready: Bool = true, hungry: Bool = false,
+        again: @escaping () -> Void = {},
         @ViewBuilder top: () -> H
     ) {
         self.more = more
         self.stopped = stopped
+        self.ready = ready
+        self.hungry = hungry
         self.again = again
         self.under = under
         self.songs = songs
@@ -395,7 +400,9 @@ struct Scrolled<H: View>: View {
         } action: {
             near = $1
         }
-        .onChange(of: [near ? 1 : 0, all.count], initial: true) { if near { more?() } }
+        .onChange(of: [near || hungry ? 1 : 0, ready ? 1 : 0, all.count], initial: true) {
+            if near || hungry, ready { more?() }
+        }
         .onScrollGeometryChange(for: CGRect.self) { g in
             let v = g.visibleRect
             let i = g.contentInsets

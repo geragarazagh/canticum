@@ -93,9 +93,10 @@ import Observation
     /// Songs found or on an artist's page: the plays are in the row, the year is that of the album.
     func years(_ songs: [Track], told: @escaping @MainActor () -> Void) async {
         var ids = Array(
-            Set(songs.filter { kept.songs[$0.video]?.released == nil }.compactMap(\.albumID)).filter {
-                kept.years[$0] == nil
-            })
+            Set(songs.filter { $0.episode == nil && kept.songs[$0.video]?.released == nil }.compactMap(\.albumID))
+                .filter {
+                    kept.years[$0] == nil
+                })
         while !ids.isEmpty, !Task.isCancelled {
             let some = ids.suffix(4)
             ids.removeLast(some.count)

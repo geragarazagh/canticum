@@ -31,9 +31,12 @@ import SwiftUI
     var fault: String?
     fileprivate(set) var opened = false
     fileprivate(set) var short: String?
+    fileprivate(set) var cut: String?  // why the next episodes did not come
     @ObservationIgnored var work: Task<Void, Never>?
 }
 extension Library {
+    /// Gone from YouTube Music: what was found holds a copy of its own.
+    func lose(_ video: String) { for f in finds.values { f.songs.removeAll { $0.video == video } } }
     private func part(_ l: [Track], _ s: Sheet, _ a: Artist) {
         s.page?.songs = facts.fill(
             l.map {
@@ -270,13 +273,17 @@ extension Library {
                     p = try await YouTube.shared.disc(d, who: active)
                 }
                 guard !Task.isCancelled else { return }
-                // Read anew, the episodes of the further pages stay, and with them the key to the next.
-                if d.isCast, let old = s.page, let last = p.songs.last,
-                    let i = old.songs.lastIndex(where: { $0.video == last.video }), i + 1 < old.songs.count
-                {
-                    let new = Set(p.songs.map(\.video))
-                    p.songs += old.songs[(i + 1)...].filter { !new.contains($0.video) }
-                    p.more = old.more
+                // Read anew, as many of its episodes as were there: the list does not fall to twenty.
+                if d.isCast, let there = s.page?.songs.count {
+                    for _ in 0..<20 {
+                        guard p.songs.count < there, let key = p.more else { break }
+                        let n = try await YouTube.shared.episodes(key, of: p, who: who)
+                        let have = Set(p.songs.map(\.video))
+                        p.songs += n.songs.filter { !have.contains($0.video) }
+                        p.more = n.more
+                    }
+                    guard !Task.isCancelled else { return }
+                    s.cut = nil
                 }
                 let had = p.next == nil ? nil : s.page?.songs
                 p.songs = had ?? facts.fill(p.songs)
@@ -317,8 +324,8 @@ extension Library {
     /// The next episodes of a podcast, once the end of those shown is near.
     /// While words are looked for in the list it is so read to its end, or they would be looked for in a part of it.
     func moreEpisodes(_ d: Disc, again: Bool = false) {
-        if again { sleeves[d]?.short = nil }
-        guard let s = sleeves[d], s.opened, s.short == nil, let p = s.page, let key = p.more else { return }
+        if again { sleeves[d]?.cut = nil }
+        guard let s = sleeves[d], s.opened, s.cut == nil, let p = s.page, let key = p.more else { return }
         s.opened = false
         let who = d.isAuto || active.flatMap { has[$0]?.records } == true ? active : nil
         s.work = Task {
@@ -326,9 +333,10 @@ extension Library {
                 let n = try await YouTube.shared.episodes(key, of: p, who: who)
                 guard !Task.isCancelled, let now = s.page?.songs else { return }
                 let have = Set(now.map(\.video))
-                s.page?.more = n.more
-                part(now + n.songs.filter { !have.contains($0.video) }, s, d)
-            } catch { if !Task.isCancelled { s.short = error.localizedDescription } }
+                let new = n.songs.filter { !have.contains($0.video) }
+                s.page?.more = new.isEmpty ? nil : n.more  // a page with nothing new in it is the end
+                part(now + new, s, d)
+            } catch { if !Task.isCancelled { s.cut = error.localizedDescription } }
             if !Task.isCancelled { s.opened = true }
         }
     }

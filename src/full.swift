@@ -139,7 +139,10 @@ struct SongScreen: View {
                             Spacer()
                             SleepKey(size: y(20) * k, on: on)
                             PaceKey(size: y(18) * k, on: on, off: off)
-                            ShuffleKey(size: y(20) * k, on: on, off: off)
+                            // Episodes are not shuffled, and the speed takes the place.
+                            if lib.player.source?.isCast != true {
+                                ShuffleKey(size: y(20) * k, on: on, off: off)
+                            }
                             AgainKey(size: y(20) * k, on: on, off: off)
                         }.padding(.trailing, -10)
                     }.padding(.top, 10)

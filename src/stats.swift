@@ -140,7 +140,7 @@ struct Stats {
         var r = Stats(all: all, now: all.filter { inside($0.day) }, notes: other, from: from, top: top).report()
         if !casts.isEmpty {
             let time = Stats.time(casts.reduce(0) { $0 + $1.h.heard })
-            r.append(("Podcasts", ["\(Set(casts.map(\.h.video)).count) episodes, \(time)"]))
+            r.append(("Podcasts", ["\(Set(casts.map(\.h.video)).count) of their episodes, \(time)"]))
         }
         if json {
             if let d = try? JSONSerialization.data(

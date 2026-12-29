@@ -73,15 +73,15 @@ extension Library {
                 p.who.map { w in filling.contains(w) && !fresh.contains { $0.who == w } } == true
             }
             filling = Set(part.compactMap(\.who))
-            // A song new in one's playlists, wherever it was added, is saved to the disk by itself; those there before
-            // wait for the button.
+            // A song new in one's playlists, wherever it was added, is saved to the disk by itself where that is asked
+            // for (`Shelf.byItself`); those there before wait for the button.
             // (One without its size has not been read yet.)
             let had = Set(sure.filter { $0.size != nil || !$0.tracks.isEmpty }.map(\.id))
             let before = Set(sure.flatMap(\.tracks).map(\.video))
             let new = fresh.filter { $0.takes && had.contains($0.id) }.flatMap(\.tracks).filter {
                 !before.contains($0.video)
             }
-            if !new.isEmpty { Shelf.shared.want(new) }
+            if !new.isEmpty { Shelf.shared.come(new) }
             let old = places(playlists)
             sure = fresh
             keep()

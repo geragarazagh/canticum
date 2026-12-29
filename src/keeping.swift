@@ -77,7 +77,7 @@ extension Library {
         ) { [self] in
             try await YouTube.shared.rate(t.video, l, p)
             done(id) { put(&$0, l == .like) }
-            if l == .like { Shelf.shared.want([t]) }
+            if l == .like { Shelf.shared.come([t]) }
         }
         undo.registerUndo(withTarget: self) { me in me.rate(t, old, p) }
         undo.setActionName(l == .like ? "Like" : l == .dislike ? "Dislike" : "Remove Like")

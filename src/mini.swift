@@ -3,7 +3,7 @@ import SwiftUI
 /// The player alone, small, over the windows of other apps: the cover, the song, its line and three keys. The window
 /// itself is away meanwhile;
 /// a press on the cover brings it back, the cross in its corner puts it away too, and the music plays on with no window
-/// at all.
+/// at all, as it does when the window itself is closed.
 @MainActor final class Mini: NSPanel {
     private static var shared: Mini?
     /// Hidden with the whole app (⌘H) it is still the one that is there.
@@ -13,29 +13,43 @@ import SwiftUI
     private unowned let main: NSWindow
 
     static func show(_ main: NSWindow) {
-        // From the system's full screen the window would leave an empty desk behind.
-        if main.styleMask.contains(.fullScreen) {
-            waits = NotificationCenter.default.addObserver(
-                forName: NSWindow.didExitFullScreenNotification, object: main, queue: .main
-            ) { _ in
-                MainActor.assumeIsolated {
-                    if let w = waits {
-                        NotificationCenter.default.removeObserver(w)
-                        waits = nil
-                        show(main)
-                    }
+        if !fromFull(main, { show(main) }) { put(main, small: true) }
+    }
+    /// The window was closed: nothing is left on the screen, and the music plays on.
+    static func close(_ main: NSWindow) {
+        if !fromFull(main, { close(main) }) { put(main, small: false) }
+    }
+    /// From the system's full screen the window would leave an empty desk behind: it comes out of it first. true: it
+    /// is on its way out, and `then` follows.
+    private static func fromFull(_ main: NSWindow, _ then: @escaping @MainActor () -> Void) -> Bool {
+        guard main.styleMask.contains(.fullScreen) else { return false }
+        if waits != nil { return true }
+        waits = NotificationCenter.default.addObserver(
+            forName: NSWindow.didExitFullScreenNotification, object: main, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                if let w = waits {
+                    NotificationCenter.default.removeObserver(w)
+                    waits = nil
+                    then()
                 }
             }
-            main.toggleFullScreen(nil)
-            return
         }
+        main.toggleFullScreen(nil)
+        return true
+    }
+    private static func put(_ main: NSWindow, small: Bool) {
         Library.shared.leaveWhole()
         let m = shared ?? Mini(main)
         shared = m
-        shown = true
+        shown = small
         alone = true
         seen = Seen()
         follow()
+        guard small else {
+            main.orderOut(nil)
+            return
+        }
         // Made anew each time: a view kept while hidden hears of the pages changed meanwhile only when it is shown, and
         // would leave at once.
         m.contentView = NSHostingView(rootView: MiniView())

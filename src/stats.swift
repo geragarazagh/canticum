@@ -115,6 +115,7 @@ struct Stats {
         }
         guard w.count <= 1, let (from, to) = period(w.first ?? "all") else { fail(help) }
         let raw = lines()
+        if raw.isEmpty, !Journal.on { fail("nothing is written down of what is listened to: canticum-cli log on") }
         let inside = { (d: String) in d >= from && d <= to }
         if words[0] == "journal" {
             for d in raw {

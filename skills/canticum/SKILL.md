@@ -45,9 +45,14 @@ A search takes a second: ask `songs` again if it is still empty.
 ## What was listened to
 
 ```sh
+canticum-cli log                  # on or off: nothing is written down before «log on»; ask the user first
 canticum-cli stats month          # or today, week, year, 2026-12…; --json, --top N
 canticum-cli genres on            # genres in the statistics: names of songs and artists are then looked up at Apple and MusicBrainz; ask the user first
 ```
+
+## Songs on the disk
+
+`canticum-cli download PLAYLIST` or `download all`; `save-songs on` has every song liked or put into a playlist saved by itself from then on.
 
 ## Limits
 

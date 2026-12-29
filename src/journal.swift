@@ -4,7 +4,7 @@ import AppKit
 /// Everything that is heard and done here, a line of JSON each, to sum up a month or a year. A line holds what
 /// happened, never a judgement of it: what a skip is, what counts as heard, is decided by the one who reads
 /// (stats.swift), so that a better question can still be asked of an old line. One file a month in the app's folder;
-/// nothing leaves this Mac.
+/// nothing leaves this Mac, and nothing is written until it is asked for (`Journal.on`).
 struct Heard: Codable, Sendable {
     /// Something done while the song was on. `t` in seconds since `at`, `pos` where the song was.
     struct Act: Codable, Sendable {
@@ -56,8 +56,14 @@ struct Heard: Codable, Sendable {
     private let draft = folder.appending(path: "now.json")
     private static let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
 
+    /// Off at first: what a person listens to is written down only for one who asked for it, `canticum-cli log on`.
+    nonisolated static var on: Bool { settings.bool(forKey: "log") }
+    func turn(_ on: Bool, at pos: Double) {
+        if !on { end("stop", at: pos) }
+        settings.set(on, forKey: "log")
+    }
+
     init() {
-        try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         if var h = Disk.read(Heard.self, draft) {
             h.ended = "crash"
             write(h)
@@ -81,6 +87,7 @@ struct Heard: Codable, Sendable {
 
     func begin(_ t: Track, at pos: Double, _ source: Source?, shuffle: Bool, why: String) {
         end("another", at: pos)
+        guard Self.on else { return }
         since = .now
         paused = nil
         last = pos
@@ -169,6 +176,7 @@ struct Heard: Codable, Sendable {
     }
     private func save() {
         saved = .now
+        try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         now?.until = Self.stamp(.now)
         Disk.write(now, draft)
     }
@@ -190,7 +198,8 @@ struct Heard: Codable, Sendable {
     private func put(_ v: some Encodable) {
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let d = try? e.encode(v) else { return }
+        guard Self.on, let d = try? e.encode(v) else { return }
+        try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         unwritten.append(d + Data("\n".utf8))
         let u = Self.folder.appending(path: Self.stamp(.now).prefix(7) + ".jsonl")
         if Disk.append(unwritten.reduce(Data(), +), u, surely: true) { unwritten = [] }

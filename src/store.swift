@@ -203,6 +203,14 @@ import Observation
     }
     /// After a stop: the line again, and those YouTube would not give.
     func goOn(_ l: [Track]) { if missing(l).isEmpty { want(l.filter { failed[$0.video] != nil }) } else { go() } }
+    /// Whether a song liked or put into a playlist is saved with no press of a button. Off at first:
+    /// `canticum-cli save-songs on`.
+    static var byItself: Bool {
+        get { settings.bool(forKey: "saveSongs") }
+        set { settings.set(newValue, forKey: "saveSongs") }
+    }
+    /// Songs that have just become one's own.
+    func come(_ l: [Track]) { if Self.byItself { want(l) } }
     func want(_ l: [Track]) {
         for t in l { failed[t.video] = nil }
         var known = Set(waiting.map(\.video))

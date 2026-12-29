@@ -35,6 +35,8 @@ import AppKit
           tabs | tab NUMBER | shut NUMBER | aside PLAYLIST | back | forward
           new-tab | reopen | double NUMBER | move NUMBER PLACE      a new tab, the last closed one back, a copy, another place in the strip
           download PLAYLIST | download all | files
+          log [on|off]              every song heard and what was done is written down on this Mac, for stats; off at first
+          save-songs [on|off]       a song liked or put into a playlist is saved to the disk by itself; off at first
           save-added [on|off]       a song added to a playlist goes into the library too; off at first
           genres [on|off]           for the statistics the names of songs and artists are looked up at Apple and MusicBrainz; off at first
           refresh
@@ -354,6 +356,12 @@ import AppKit
                 lib.open(.playlist(l.id))
                 lib.whole = .playlist(l.id)
             }
+        case "log" where ["", "on", "off"].contains(rest):
+            if !rest.isEmpty { p.journal.turn(rest == "on", at: p.place.seconds) }
+            return Journal.on ? "on" : "off"
+        case "save-songs" where ["", "on", "off"].contains(rest):
+            if !rest.isEmpty { Shelf.byItself = rest == "on" }
+            return Shelf.byItself ? "on" : "off"
         case "save-added" where ["", "on", "off"].contains(rest):
             if !rest.isEmpty { Library.saves = rest == "on" }
             return Library.saves ? "on" : "off"

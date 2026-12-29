@@ -101,7 +101,7 @@ extension Library {
                     t.entry = entry
                     $0.append(t)
                 }
-                Shelf.shared.want([t])
+                Shelf.shared.come([t])
             }
         }
         undo.registerUndo(withTarget: self) { me in me.remove(Set(new.map(me.now)), from: id) }

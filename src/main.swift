@@ -300,9 +300,10 @@ struct Root: View {
         if let n = i.representedObject as? Int { player.fallAsleep(.init(minutes: n)) }
     }
     @objc func mini() { if Mini.alone { Mini.leave() } else { Mini.show(window) } }
-    /// The small player is a panel, and macOS does not count panels: with the window away it would end the app.
-    override func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { !Mini.alone }
-    /// Its picture in the Dock brings the window back too.
+    /// As in Apple Music: the window goes, the music plays on, and the app ends by Quit alone.
+    override func lastClosed(_ w: NSWindow) { Mini.close(w) }
+    override func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { false }
+    /// Its picture in the Dock brings the window back.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
         if Mini.alone {
             Mini.leave()

@@ -42,8 +42,9 @@ struct Track: Codable, Hashable, Identifiable, Sendable {
     /// Of an episode: «Dec 20», of another year «Dec 20, 2025».
     var day: String {
         guard let r = released, let d = try? Date(r, strategy: .iso8601.year().month().day()) else { return "" }
-        let s = Date.FormatStyle(locale: Locale(identifier: "en_US"), timeZone: .gmt).month(.abbreviated).day()
-        return d.formatted(year == String(Calendar.current.component(.year, from: .now)) ? s : s.year())
+        let s = Date.FormatStyle(locale: Locale(identifier: "en_US"), calendar: gregorian, timeZone: .gmt)
+            .month(.abbreviated).day()
+        return d.formatted(year == String(gregorian.component(.year, from: .now)) ? s : s.year())
     }
     /// The same song in another upload (Numb of the single and of the album): the library knows it by its name and
     /// first artist.
@@ -152,6 +153,8 @@ struct ArtistPage: Sendable {
     struct About: Sendable { var text = "", face: String?, audience: String?, names: [String] = [] }
 }
 
+/// YouTube's years, whatever calendar the Mac keeps.
+let gregorian = Calendar(identifier: .gregorian)
 /// «3.4B» as YouTube writes it, and back.
 func count(_ s: String) -> Int? {
     guard let m = s.firstMatch(of: #/^([0-9.,]+)([KMB]?)/#), let n = Double(m.1.replacing(",", with: "")) else {
@@ -162,7 +165,9 @@ func count(_ s: String) -> Int? {
 func short(_ n: Int) -> String {
     n >= 1_000_000_000
         ? String(format: "%.1fB", Double(n) / 1e9)
-        : n >= 1_000_000 ? "\(n / 1_000_000)M" : n >= 1000 ? "\(n / 1000)K" : "\(n)"
+        : n >= 10_000_000
+            ? "\(n / 1_000_000)M"
+            : n >= 1_000_000 ? "\(n / 1_000_000).\(n / 100_000 % 10)M" : n >= 1000 ? "\(n / 1000)K" : "\(n)"
 }
 
 extension Fault {
@@ -354,8 +359,19 @@ actor YouTube: Wire {
         let client: [String: Any] = [
             "clientName": "WEB_REMIX", "clientVersion": "1.\(Self.day).01.00", "gl": Self.land, "hl": hl,
         ]
-        return try await post(end, body, client: client, who: who, change: change)
+        guard who == nil, !change else { return try await post(end, body, client: client, who: who, change: change) }
+        // The guest has asked too much for a while: an account that is here is still answered, and he is let alone.
+        if shutAt < .now - 600 {
+            do { return try await post(end, body, client: client, who: nil, change: false) } catch Fault.shut {
+                shutAt = .now
+            }
+        }
+        for p in Person.all where Session.read(p) != nil {
+            do { return try await post(end, body, client: client, who: p, change: false) } catch Fault.signedOut {}
+        }
+        throw Fault.shut
     }
+    private var shutAt = Date.distantPast
     func ask(_ end: String, _ body: [String: Any], _ who: Person) async throws -> J {
         try await music(end, body, who: who)
     }
@@ -668,7 +684,7 @@ actor YouTube: Wire {
         f.timeZone = .gmt
         f.dateFormat = "MMM d, yyyy"
         if let d = f.date(from: s) { return told(d) }
-        let y = Calendar.current.component(.year, from: .now)
+        let y = gregorian.component(.year, from: .now)
         guard let d = f.date(from: "\(s), \(y)") else { return nil }
         return d > .now + 86400 ? f.date(from: "\(s), \(y - 1)").map { told($0) } : told(d)
     }

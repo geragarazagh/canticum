@@ -29,15 +29,19 @@ enum Again: String, CaseIterable { case off, all, one }
 /// What is told, and what can be copied into a report.
 struct Trouble: Equatable {
     var title: String, text: String, report: String, signIn = false, who: Person?
+    var aged = false  // only a newer version is a cure
     init(_ f: Fault, _ song: Track? = nil) {
         title =
             switch f {
+            case .signedOut(nil) where Person.all.isEmpty: "Songs play through a Google account."
             case .signedOut: "The music does not come through your account."
             case .changed: "YouTube Music has changed."
             default: "YouTube Music does not answer."
             }
         text = f.errorDescription ?? ""
+        if case .changed = f { aged = true }
         if case .signedOut(let p) = f {
+            if Person.all.isEmpty { text = "Search works without one." }
             signIn = true
             who = p
         }
@@ -400,7 +404,14 @@ struct Rounds: Codable, Sendable {
     @ObservationIgnored private var dead = 0
     // the network went, and the music with it: it goes on by itself if the network is back within three minutes, not
     // hours later
-    @ObservationIgnored private var cutOff: Date?
+    @ObservationIgnored private var cutOff: Date? {
+        didSet {
+            waits?.cancel()
+            waits = nil
+        }
+    }
+    @ObservationIgnored private var lostAt: Date?
+    @ObservationIgnored private var waits: Task<Void, Never>?
     @ObservationIgnored private let net = NWPathMonitor()
     @ObservationIgnored private var began = Date.distantPast
     @ObservationIgnored private var way = 0  // how we came to the song: 1 onwards, -1 back, 0 it was chosen
@@ -585,9 +596,12 @@ struct Rounds: Codable, Sendable {
         guard let t = (shuffled ? l.first(where: fine) : nil) ?? l.first else { return }
         if !from.isCast { shuffle = shuffled }
         play(t, from: songs, from, began: "list")
+        way = 1  // nobody chose this very song: if it cannot be had, the list goes on
+        misses = 0
     }
     func toggle() {
         cutOff = nil
+        lostAt = nil
         dead = 0
         if fault != nil || deck == nil, let current {
             begin(current, at: place.seconds < place.length - 1 ? place.seconds : 0)
@@ -1071,8 +1085,11 @@ struct Rounds: Codable, Sendable {
             journal.end("refused", at: place.seconds)
             if way != 0, misses < 3, playing {
                 if way > 0 {
-                    next(byItself: true)
-                    return
+                    // With nothing to go on to, the reason is told.
+                    if line.next(where: fine) != nil || !line.queued.isEmpty || again == .all {
+                        next(byItself: true)
+                        return
+                    }
                 } else if back() {
                     return
                 }
@@ -1087,7 +1104,22 @@ struct Rounds: Codable, Sendable {
             begin(line.order[i], why: ("offline", "itself"))
             return
         }
-        if case Fault.offline = e { cutOff = playing ? .now : nil }
+        let cut: Bool
+        switch e as? Fault {
+        case .offline, .slow: cut = !d.filed
+        default: cut = false
+        }
+        if cut, playing {
+            let c = lostAt ?? .now
+            lostAt = c
+            cutOff = c
+            // The Wi-Fi may stand and the line behind it be dead: macOS does not tell when that one is back.
+            waits = Task { [weak self] in
+                guard await lineBack(till: c + 180), let self, cutOff == c else { return }
+                toggle()
+                lostAt = c  // it may break again at once: the three minutes are counted from the first time
+            }
+        }
         fault = why
         playing = false
         stir()
@@ -1127,6 +1159,7 @@ struct Rounds: Codable, Sendable {
                 }
                 // it played well since: the next break has its own second attempt
                 if t.seconds > self.from + 10 { self.retried = nil }
+                if t.seconds > self.from + 0.5 { self.lostAt = nil }
                 if t.seconds > 0.5, self.misses > 0 || self.refused[self.current?.video ?? ""] != nil {
                     self.misses = 0
                     self.refused[self.current?.video ?? ""] = nil

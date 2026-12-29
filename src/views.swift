@@ -249,6 +249,7 @@ struct SongTable: View {
         case artist, search
         case disc(album: Bool)
         case show(own: Bool)  // a podcast; not its own page: episodes of several
+        var isShow: Bool { if case .show = self { true } else { false } }
         case files
     }
     static var row: CGFloat { z(38) + 8 }
@@ -290,6 +291,12 @@ struct SongTable: View {
     }
     private var playlist: String? { if case .playlist(let id) = kind { id } else { nil } }
     private var album: Bool { if case .disc(true) = kind { true } else { false } }
+    private var fixed: Bool {
+        switch kind {
+        case .disc, .show: true
+        default: false
+        }
+    }
     /// What YouTube Music offers under a playlist, while the list stands there whole.
     private var under: String? { playlist.flatMap { all == nil || all?.count == songs.count ? $0 : nil } }
     private var offered: [Track] { under.map { lib.offered($0) } ?? [] }
@@ -320,8 +327,11 @@ struct SongTable: View {
             },
             set: {
                 if let n = $0.first {
-                    // An album has an order of its own, and no menu to come back to it by: the third press does.
-                    if album, let o = lib.sorts[key], o.by == n.by, o.up == (n.by == .plays) {
+                    // An album, a podcast, somebody else's list has an order of its own, and no menu to come back to it
+                    // by: the third press does.
+                    // Plays, and the days of episodes, begin with the highest.
+                    let falls = n.by == .plays || (n.by == .released && kind.isShow)
+                    if fixed, let o = lib.sorts[key], o.by == n.by, o.up == falls {
                         lib.sort(key, nil)
                         return
                     }
@@ -445,11 +455,13 @@ struct SongTable: View {
                 }
             }
             .onDeleteCommand { if on { lib.removePicked() } }
-            .onChange(of: lib.reveal, initial: true) {
-                if playlist != nil, on, let r = lib.reveal {
-                    scroll.scrollTo(r, anchor: .center)
-                    lib.reveal = nil
-                }
+            // The table is made only when the width is known, and takes a moment to have its rows.
+            .task(id: wide == 0 ? nil : lib.reveal) {
+                guard playlist != nil || kind == .files, on, wide > 0, let r = lib.reveal else { return }
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled else { return }
+                scroll.scrollTo(r, anchor: .center)
+                lib.reveal = nil
             }
         }
     }
@@ -971,14 +983,16 @@ struct Times: View {
     var body: some View {
         let t = lib.player.current
         let place = lib.player.place
+        // Measured: «1:49:00» is 42 wide at 11 pt, «12:34:56» 49.
+        let wide = ((t?.seconds ?? 0) >= 36000 ? 51 : (t?.seconds ?? 0) >= 3600 ? 44 : 40) * c
         HStack(spacing: 10) {
-            Text(t == nil ? "" : clock(place.told(t))).frame(width: 40 * c, alignment: .trailing)
+            Text(t == nil ? "" : clock(place.told(t))).frame(width: wide, alignment: .trailing)
             Scrub { part in
                 Line(
                     part: t == nil ? 0 : part, height: 5 * c, rest: AnyShapeStyle(.primary.opacity(0.28)),
                     done: AnyShapeStyle(.tint))
             }.frame(height: 24 * c).disabled(t == nil)
-            Text(t?.time ?? "").frame(width: 40 * c, alignment: .leading)
+            Text(t?.time ?? "").frame(width: wide, alignment: .leading)
         }.font(.system(size: 11 * c).monospacedDigit()).foregroundStyle(.secondary)
     }
 }
@@ -1234,7 +1248,7 @@ struct Main: View {
             let f = lib.find(lib.screen)
             if f.songs.isEmpty, f.artists.isEmpty, f.discs.isEmpty, f.lists.isEmpty {
                 if let why = f.fault {
-                    Broken(why: why) { lib.ask(q) }
+                    Broken(why: why, aged: Fault.isAged(why)) { lib.ask(q) }
                 } else if f.searching {
                     Wait()
                 } else {
@@ -1267,14 +1281,18 @@ struct Main: View {
             if let p = s.page {
                 ArtistView(artist: a, page: p, source: .artist(a.id ?? a.name)).id(p.artist.id)
             } else if let why = s.fault {
-                Broken(why: why) { lib.refresh(asked: true) }
+                Broken(why: why, aged: Fault.isAged(why)) { lib.refresh(asked: true) }
             } else {
                 Wait()
             }
         case .playlist:
             if let p = listed, p.tracks.isEmpty, lib.offered(p.id).isEmpty, lib.under(p.id).lists.isEmpty {
                 if let who = p.who, lib.filling.contains(who) {
-                    if let why = lib.fault { Broken(why: why) { lib.refresh(asked: true) } } else { Wait() }
+                    if let why = lib.fault {
+                        Broken(why: why, aged: Fault.isAged(why)) { lib.refresh(asked: true) }
+                    } else {
+                        Wait()
+                    }
                 } else {
                     Blank(icon: "music.note.list", name: "No Songs")
                 }
@@ -1284,7 +1302,7 @@ struct Main: View {
             if let p = s.page {
                 DiscView(disc: d, page: p, sleeve: s).id(d.id)
             } else if let why = s.fault {
-                Broken(why: why) { lib.refresh(asked: true) }
+                Broken(why: why, aged: Fault.isAged(why)) { lib.refresh(asked: true) }
             } else {
                 Wait()
             }
@@ -1313,7 +1331,7 @@ struct Main: View {
             if lib.people.isEmpty {
                 Welcome()
             } else if let why = lib.fault {
-                Broken(why: why) { lib.refresh(asked: true) }
+                Broken(why: why, aged: Fault.isAged(why)) { lib.refresh(asked: true) }
             } else if lib.playlists.isEmpty {
                 Wait()
             } else {

@@ -83,6 +83,15 @@ extension Library {
             }
             if !new.isEmpty { Shelf.shared.come(new) }
             let old = places(playlists)
+            // Liked or unliked elsewhere (a phone, the site): the mark set here before is no longer true.
+            // Not soon after a change made here: YouTube may still tell the old ones. Episodes do not stand in that list.
+            for l in fresh where l.isLiked && changed < .now - 120 {
+                guard let p = l.who, let o = sure.first(where: { $0.id == l.id }) else { continue }
+                let was = o.tracks.filter { $0.episode == nil }.map(\.video)
+                for v in Set(was).symmetricDifference(l.tracks.map(\.video)) {
+                    ratings[key(v, p)] = nil
+                }
+            }
             sure = fresh
             keep()
             let d = dressed(fresh + part)
@@ -173,19 +182,27 @@ extension Library {
                 g.addTask {
                     let seen = Seen()
                     let old = known[q.id]
-                    do {
-                        let t = try await y.tracks(
-                            of: q.id, who: p, known: all ? [] : old?.tracks ?? [], size: old?.size,
-                            head: { j in await seen.put(YouTube.privacy(j), YouTube.size(j)) })
-                        return (i, t, await seen.privacy, await seen.size)
-                    } catch let f as Fault {
-                        // One that cannot be read (somebody else's, closed since; a form not known here) stands as it
-                        // was and does not hold up the others.
-                        switch f {
-                        case .refused, .changed:
-                            if q.own != false || q.isLiked { await odd.put(f) }  // one's own: that is told
-                            return (i, old?.tracks ?? [], old?.privacy, old?.size)
-                        default: throw f
+                    var left = 2
+                    while true {
+                        do {
+                            let t = try await y.tracks(
+                                of: q.id, who: p, known: all ? [] : old?.tracks ?? [], size: old?.size,
+                                head: { j in await seen.put(YouTube.privacy(j), YouTube.size(j)) })
+                            return (i, t, await seen.privacy, await seen.size)
+                        } catch let f as Fault {
+                            // One that cannot be read (somebody else's, closed since; a form not known here) stands
+                            // as it was and does not hold up the others.
+                            switch f {
+                            case .refused, .changed:
+                                if q.own != false || q.isLiked { await odd.put(f) }  // one's own: that is told
+                                return (i, old?.tracks ?? [], old?.privacy, old?.size)
+                            // One late answer among a hundred does not cost all the others.
+                            case .offline, .slow, .unwell:
+                                guard left > 0 else { throw f }
+                                left -= 1
+                                try await Task.sleep(for: .seconds(2))
+                            default: throw f
+                            }
                         }
                     }
                 }

@@ -42,6 +42,7 @@ struct Root: View {
         ) { t in
             Button(t.signIn ? "Sign In" : "Try Again") { if t.signIn { lib.signIn(t.who) } else { lib.again() } }
                 .keyboardShortcut(.defaultAction)
+            if t.aged { Button("Check for Updates…") { Updates.shared.check() } }
             Button("Copy Error") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(t.report, forType: .string)

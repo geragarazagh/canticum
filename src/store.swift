@@ -54,21 +54,31 @@ import Observation
             // Songs of one album together: one question gives the plays of them all. Four at a time was no trouble to
             // YouTube (454 songs, 2026-12-25).
             var groups = Dictionary(grouping: want) { $0.albumID ?? $0.video }.map(\.value)
-            while !groups.isEmpty {
+            var bad = 0
+            // Three rounds without an answer: no line, or YouTube has had enough of this address. The rest another time.
+            while !groups.isEmpty, bad < 3 {
                 let some = groups.suffix(4)
                 groups.removeLast(some.count)
-                await withTaskGroup(of: ([String: One], String?, String?).self) { g in
+                var got = false
+                await withTaskGroup(of: ([String: One], String?, String?, Bool).self) { g in
                     for l in some {
                         let known = kept.songs
                         g.addTask {
                             var out: [String: One] = [:]
                             var a: (year: String?, plays: [String: Int])?
+                            var lost = 0
                             if let id = l[0].albumID { a = try? await YouTube.shared.album(id) }
                             for t in l {
                                 var day = known[t.video]?.released
                                 var whole = true
                                 if day == nil {
-                                    do { day = try await YouTube.shared.release(t.video) } catch { whole = false }
+                                    whole = false
+                                    if lost < 2 {  // two refused: the rest of the album would be too
+                                        do {
+                                            day = try await YouTube.shared.release(t.video)
+                                            whole = true
+                                        } catch { lost += 1 }
+                                    }
                                 }  // no answer: what is known is shown, and it is asked again
                                 if t.albumID != nil, a == nil { continue }  // not read: asked for another time
                                 out[t.video] = One(
@@ -76,14 +86,16 @@ import Observation
                                     plays: a?.plays[t.video] ?? a?.plays[t.title.lowercased()] ?? known[t.video]?.plays,
                                     at: whole ? .now : .distantPast)
                             }
-                            return (out, l[0].albumID, a?.year)
+                            return (out, l[0].albumID, a?.year, a != nil || lost == 0 && l[0].albumID == nil)
                         }
                     }
-                    for await (o, id, year) in g {
+                    for await (o, id, year, came) in g {
+                        if came { got = true }
                         kept.songs.merge(o) { $1 }
                         if let id, let year { kept.years[id] = year }
                     }
                 }
+                bad = got ? 0 : bad + 1
                 keep()
                 told()
                 try? await Task.sleep(for: .milliseconds(300))

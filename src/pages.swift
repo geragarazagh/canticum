@@ -126,7 +126,11 @@ struct HomeView: View {
     var body: some View {
         let f = lib.front(p)
         if f.rows.isEmpty {
-            if let why = f.fault { Broken(why: why) { lib.front(p, anew: true) } } else { Wait() }
+            if let why = f.fault {
+                Broken(why: why, aged: Fault.isAged(why)) { lib.front(p, anew: true) }
+            } else {
+                Wait()
+            }
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: z(30)) {
@@ -409,6 +413,18 @@ struct Scrolled<H: View>: View {
             return CGRect(x: 0, y: v.minY + i.top, width: v.width, height: v.height - i.top - i.bottom)
         } action: {
             seen = $1
+        }
+        // Go to Current Song: once the page has its songs and its size stands still (the head is measured twice).
+        .task(id: [lib.reveal ?? "", "\(head) \(seen.height) \(songs.count)"]) {
+            guard let r = lib.reveal, head > 0, seen.height > 0, let i = songs.firstIndex(where: { $0.id == r }) else {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            let top = head + SongTable.heading
+            let end = max(0, top + CGFloat(songs.count) * SongTable.row - seen.height)
+            place.scrollTo(y: min(end, max(0, top + (CGFloat(i) + 0.5) * SongTable.row - seen.height / 2)))
+            lib.reveal = nil
         }
         .onChange(of: lib.picked) {
             guard lib.picked.count == 1, let i = songs.firstIndex(where: { lib.picked.contains($0.id) }) else { return }

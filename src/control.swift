@@ -10,7 +10,8 @@ import AppKit
           playlists                 the playlists of every account: id, number of songs, title, whose
           accounts | account NAME   who is signed in; whose name things are done in
           sort-albums title|artist|newest|oldest
-          downloads                 the songs on the disk; download-song NUMBER, remove-download NUMBER of the songs shown
+          downloads                 the songs on the disk
+          play-song NUMBER | download-song NUMBER | remove-download NUMBER      one of the songs shown, as a double click on it
           open LINK                 a link of YouTube Music: a song, an album, a playlist, an artist, a search
           home | albums | artists | podcasts | uploads   the pages of that account; discs: what stands on such a page, or among what was found
           album NUMBER              one of discs
@@ -81,13 +82,22 @@ import AppKit
         }
         func list(_ n: String) -> Playlist? {
             let all = lib.playlists.filter { $0.who == lib.active } + lib.playlists.filter { $0.who != lib.active }
+            let same = all.filter { $0.title.localizedCaseInsensitiveCompare(n) == .orderedSame }
+            // Of two called alike the acting account's; two of its own are not guessed between (`none`).
+            let own = same.filter { $0.who == lib.active }
             let l =
-                all.first { $0.id == n } ?? all.first { $0.title.localizedCaseInsensitiveCompare(n) == .orderedSame }
+                all.first { $0.id == n }
+                ?? (own.count > 1 || own.isEmpty && same.count > 1 ? nil : own.first ?? same.first)
             // One just made has no number at YouTube for a moment.
             return l.flatMap { lib.isNew($0) ? nil : $0 }
         }
         func none(_ n: String) -> String {
-            lib.playlists.contains { lib.isNew($0) && $0.title == n }
+            let same = lib.playlists.filter { $0.title.localizedCaseInsensitiveCompare(n) == .orderedSame }
+            if same.count > 1 {
+                return "!several are called so, give the id: "
+                    + same.map { "\($0.id) (\($0.tracks.count) songs, \($0.who?.name ?? ""))" }.joined(separator: ", ")
+            }
+            return lib.playlists.contains { lib.isNew($0) && $0.title == n }
                 ? "!\(n) is being made at YouTube Music: in a moment" : "!no such playlist: \(n)"
         }
         switch Port.common(w, lib) {
@@ -124,6 +134,19 @@ import AppKit
                 return "!remove-download NUMBER of the songs shown"
             }
             Shelf.shared.remove([lib.shown[n - 1].video], lib.undo)
+        case "play-song":
+            guard let n = Int(rest), lib.shown.indices.contains(n - 1), let s = lib.source else {
+                return "!play-song NUMBER of the songs shown"
+            }
+            // As in the window: after one of a sifted list the whole list goes on.
+            var all = lib.shown
+            switch lib.screen {
+            case .playlist(let id): all = lib.songs(id)
+            case .disc(let d): all = lib.songs(d)
+            case .artist(let a): all = lib.songs(a)
+            default: break
+            }
+            p.play(lib.shown[n - 1], from: all, s)
         case "download-song":
             guard let n = Int(rest), lib.shown.indices.contains(n - 1) else {
                 return "!download-song NUMBER of the songs shown"
@@ -185,6 +208,7 @@ import AppKit
             switch w.count > 1 ? w[1] : "" {
             case "add":
                 guard let i = n.first, lib.shown.indices.contains(i - 1) else { return "!queue add NUMBER" }
+                guard p.current != nil else { return "!nothing plays: play-song \(i)" }
                 lib.queued("Add to Queue") { p.queue([lib.shown[i - 1]]) }
             case "move":
                 guard n.count == 2, l.indices.contains(n[0] - 1), l.indices.contains(n[1] - 1) else {
@@ -218,10 +242,13 @@ import AppKit
             lib.arrange([l[n - 1].id], before: m <= l.count ? l[m - 1].id : nil, in: id)
         case "cover":
             let x = rest.components(separatedBy: " = ")
-            guard x.count == 2, let l = list(x[0]), l.mine else { return "!cover PLAYLIST = FILE" }
+            guard x.count == 2 else { return "!cover PLAYLIST = FILE" }
+            guard let l = list(x[0]) else { return none(x[0]) }
+            guard l.mine else { return "!\(l.title) is not one's own" }
             lib.cover(l, URL(filePath: x[1]))
         case "privacy":
             let x = rest.components(separatedBy: " = ")
+            if x.count == 2, list(x[0]) == nil { return none(x[0]) }
             guard x.count == 2, let l = list(x[0]), l.mine,
                 ["PRIVATE", "UNLISTED", "PUBLIC"].contains(x[1].uppercased())
             else { return "!privacy PLAYLIST = private|unlisted|public" }
@@ -294,9 +321,11 @@ import AppKit
             default: return "!suggestions [play NUMBER | add NUMBER | other]"
             }
         case "add":
-            guard w.count > 2, let n = Int(w[1]), lib.shown.indices.contains(n - 1),
-                let l = list(w.dropFirst(2).joined(separator: " "))
-            else { return "!add NUMBER PLAYLIST" }
+            guard w.count > 2, let n = Int(w[1]), lib.shown.indices.contains(n - 1) else {
+                return "!add NUMBER PLAYLIST"
+            }
+            let to = w.dropFirst(2).joined(separator: " ")
+            guard let l = list(to) else { return none(to) }
             let t = lib.shown[n - 1]
             guard l.takes else { return "!\(l.title) is not one's own" }
             guard !lib.homes(t).contains(where: { $0.id == l.id }) else { return "!\(t.title) is in \(l.title)" }
@@ -313,7 +342,9 @@ import AppKit
             lib.named(rest)
         case "rename":
             let x = rest.components(separatedBy: " = ")
-            guard x.count == 2, let l = list(x[0]), l.mine else { return "!rename PLAYLIST = TITLE" }
+            guard x.count == 2 else { return "!rename PLAYLIST = TITLE" }
+            guard let l = list(x[0]) else { return none(x[0]) }
+            guard l.mine else { return "!\(l.title) is not one's own" }
             lib.naming = l.id
             lib.named(x[1])
         case "delete":
@@ -338,10 +369,11 @@ import AppKit
             return
                 "\(Shelf.shared.have.count) in \(Shelf.folder.path), \(Shelf.shared.waiting.count) waiting, \(Shelf.shared.failed.count) refused"
         case "play":
-            let n = w.count > 2 && list(rest) == nil ? Int(w.last!) : nil  // a title may end in a number
-            guard let l = list(n == nil ? rest : w[1..<(w.count - 1)].joined(separator: " ")) else {
-                return none(rest)
-            }
+            // A title may end in a number.
+            let whole = lib.playlists.contains { $0.title.localizedCaseInsensitiveCompare(rest) == .orderedSame }
+            let n = w.count > 2 && !whole && list(rest) == nil ? Int(w.last!) : nil
+            let name = n == nil ? rest : w[1..<(w.count - 1)].joined(separator: " ")
+            guard let l = list(name) else { return none(name) }
             let s = lib.songs(l.id)
             if let n {
                 guard s.indices.contains(n - 1) else { return "!it has \(s.count) songs" }
@@ -410,7 +442,7 @@ import AppKit
             "shown": lib.shown.count, "loading": p.loading,
             "sleep": p.sleep.map { s in if case .at(let d, _) = s { d.formatted(.iso8601) } else { "song" } } ?? "off",
             "mini": Mini.shown, "alone": Mini.alone, "whole": lib.whole.map { $0 == .song ? "song" : "playlist" } ?? "",
-            "queued": p.queued.map(\.title), "busy": lib.busy || lib.coming,
+            "queued": p.queued.map(\.title), "busy": lib.busy || lib.coming, "coming": lib.coming,
         ]
         return String(
             decoding: (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes]))

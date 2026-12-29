@@ -34,18 +34,20 @@ canticum-cli status               # what plays, as JSON
 ```sh
 canticum-cli search WORDS         # YouTube Music
 canticum-cli songs                # what is on the screen: number, id, title, artist, released, plays, time
+canticum-cli play-song NUMBER     # one of them
+canticum-cli discs                # the albums found; album NUMBER opens one, then songs and play-song
 canticum-cli add NUMBER PLAYLIST
 canticum-cli show PLAYLIST        # opens it; then:
 canticum-cli suggestions          # songs YouTube Music offers under it, and playlists like it; suggestions play N | add N | other
-canticum-cli undo                 # the last change, whatever it was
+canticum-cli undo                 # the last change of a playlist or a like; not a playlist made or deleted
 ```
 
-A search takes a second: ask `songs` again if it is still empty.
+A search takes a second, and what the library has comes first: read `status` until `coming` is false, then `songs`.
 
 ## What was listened to
 
 ```sh
-canticum-cli log                  # on or off: nothing is written down before «log on»; ask the user first
+canticum-cli log                  # on or off: what is played, searched and changed is written down on this Mac only after `log on`; ask the user first
 canticum-cli stats month          # or today, week, year, 2026-12…; --json, --top N
 canticum-cli genres on            # genres in the statistics: names of songs and artists are then looked up at Apple and MusicBrainz; ask the user first
 ```

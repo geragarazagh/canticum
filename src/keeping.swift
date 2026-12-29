@@ -3,7 +3,7 @@ import SwiftUI
 extension Library {
     // MARK: likes, what is kept, who is followed
 
-    private func key(_ video: String, _ p: Person) -> String { p.id + " " + video }
+    func key(_ video: String, _ p: Person) -> String { p.id + " " + video }
     /// In whose name the song in the player is rated and told of: the one whose list it plays from, or else the one in
     /// whose name everything is done.
     var singer: Person? {

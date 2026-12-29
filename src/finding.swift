@@ -365,9 +365,11 @@ extension Library {
         case .disc(let id)?:
             open(.disc(sleeves.keys.first { $0.id == id } ?? Disc(id: id, title: "")))
             picked = [t.id]
+            reveal = t.id
         case .files?:
             open(.downloads)
             picked = [t.id]
+            reveal = t.id
         default: break
         }
     }

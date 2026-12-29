@@ -3,7 +3,8 @@ import SwiftUI
 extension Library {
     // MARK: changing
 
-    /// Something to be changed at YouTube, in the name of `p`. `what` is said of it if it fails, and `back` takes it off
+    /// Something to be changed at YouTube, in the name of `p`. `what` is said of it if it fails, and `back` takes it
+    /// off
     /// the screen again, where the playlists themselves (`arrived`) are not all of it.
     func change(
         _ what: String, _ p: Person?, back: @escaping @MainActor () -> Void = {},

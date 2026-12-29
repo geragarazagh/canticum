@@ -7,7 +7,10 @@ import SwiftUI
         var image: CGImage, focus: Double
         var wide: Double { Double(image.width) / Double(image.height) }
     }  // @unchecked: a CGImage is never changed once made
-    struct Wish: Equatable { var url: String?, px: Int }
+    struct Wish: Equatable {
+        var url: String?
+        var px: Int
+    }
     /// One that did not come is asked for again, ever more seldom, as long as its place is on the screen.
     func wait(_ url: String?, _ px: Int) async -> NSImage? {
         guard url != nil else { return nil }

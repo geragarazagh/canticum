@@ -23,7 +23,8 @@ struct Cover: View {
             shape.strokeBorder(.primary.opacity(0.18), lineWidth: 0.5)
         )
         .task(id: Pictures.Wish(url: url, px: px)) {
-            image = Pictures.shared.ready(url, px) ?? image  // bigger letters: the small one stands till the big one comes
+            // bigger letters: the small one stands till the big one comes
+            image = Pictures.shared.ready(url, px) ?? image
             if let i = await Pictures.shared.wait(url, px) { image = i }
         }
         .accessibilityHidden(true)

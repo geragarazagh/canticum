@@ -169,7 +169,8 @@ extension Library {
                     if near {
                         if let active { try await YouTube.shared.search(q, in: active) } else { YouTube.Found() }
                     } else {
-                        try await YouTube.shared.search(q, casts: active.flatMap { has[$0]?.casts.isEmpty } == false)
+                        try await YouTube.shared.search(
+                            q, casts: active.flatMap { has[$0]?.casts.contains { !$0.isAuto } } == true)
                     }
                 guard !Task.isCancelled else { return }
                 let plays = Dictionary(r.songs.map { ($0.video, $0.plays) }, uniquingKeysWith: { a, _ in a })

@@ -39,7 +39,7 @@ import AppKit
           download PLAYLIST | download all | files
           log [on|off]              every song heard and what was done is written down on this Mac, for stats; off at first
           save-songs [on|off]       a song liked or put into a playlist is saved to the disk by itself; off at first
-          artist-language [LANGUAGES|default]      what artists are told of in, the first that has a text (ru uk); default: the languages of the Mac
+          artist-language [LANGUAGES|default]      what artists are told of in, the first that has a text (ru uk), else English; default: the languages of the Mac
           save-added [on|off]       a song added to a playlist goes into the library too; off at first
           genres [on|off]           for the statistics the names of songs and artists are looked up at Apple and MusicBrainz; off at first
           refresh
@@ -414,7 +414,16 @@ import AppKit
             if !rest.isEmpty { Library.saves = rest == "on" }
             return Library.saves ? "on" : "off"
         case "artist-language":
-            if !rest.isEmpty { YouTube.tongues = rest == "default" ? nil : w.dropFirst().map { $0.lowercased() } }
+            let l = rest.lowercased().split { " ,".contains($0) }.map(String.init)
+            if l == ["default"] {
+                YouTube.tongues = nil
+            } else if !l.isEmpty {
+                guard l.count < 4, l.allSatisfy({ Locale.LanguageCode($0).isISOLanguage }) else {
+                    return "!artist-language: up to three codes of languages (ru uk en), or default"
+                }
+                YouTube.tongues = l
+            }
+            if !l.isEmpty { lib.refresh(asked: true) }
             return YouTube.tongues?.joined(separator: " ") ?? "default"
         case "genres" where ["", "on", "off"].contains(rest):
             if !rest.isEmpty {

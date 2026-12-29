@@ -138,6 +138,7 @@ struct SongScreen: View {
                             VolumeKey(size: y(1.4) * k, ink: on, dim: off)
                             Spacer()
                             SleepKey(size: y(20) * k, on: on)
+                            PaceKey(size: y(18) * k, on: on, off: off)
                             ShuffleKey(size: y(20) * k, on: on, off: off)
                             AgainKey(size: y(20) * k, on: on, off: off)
                         }.padding(.trailing, -10)

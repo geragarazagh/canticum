@@ -227,7 +227,9 @@ import AppKit
             else { return "!privacy PLAYLIST = private|unlisted|public" }
             lib.show(l, to: x[1].uppercased())
         case "save":
-            guard case .disc(let d) = lib.screen, let q = lib.sleeve(d).page?.disc else { return "!no album is shown" }
+            guard case .disc(let d) = lib.screen, !d.isAuto, let q = lib.sleeve(d).page?.disc else {
+                return "!no album is shown"
+            }
             lib.keep(q, !lib.keeps(q))
         case "subscribe":
             guard case .artist(let a) = lib.screen else { return "!no artist is shown" }

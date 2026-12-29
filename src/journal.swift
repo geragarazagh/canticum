@@ -39,6 +39,7 @@ struct Heard: Codable, Sendable {
     var view: String  // front, full (screen), behind
     var output: String?, volume: Double?  // the Mac's own: what it plays through, how loud
     var kbps = 0, disk = false
+    var episode: Bool?  // of a podcast
     var acts: [Act] = []
     var app: String
 }
@@ -99,6 +100,7 @@ struct Heard: Codable, Sendable {
             length: Double(t.seconds), from: pos, to: pos, list: source.map(named), shuffle: shuffle, began: why,
             by: why == "itself" ? nil : Self.who,
             view: full() ? "full" : NSApp?.isActive == true ? "front" : "behind", output: o, volume: v, app: Self.app)
+        if t.episode != nil { now?.episode = true }
         save()
         begun(t)
     }

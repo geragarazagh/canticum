@@ -127,11 +127,21 @@ struct Stats {
             }
             exit(0)
         }
-        let all = hearings(raw)
+        // Episodes are no music: told apart, by their time.
+        let whole = hearings(raw)
+        let all = whole.filter { $0.h.episode != true }
+        let casts = whole.filter { $0.h.episode == true && inside($0.day) }
+        if !Journal.on {
+            FileHandle.standardError.write(Data("nothing is written down now: canticum-cli log on\n".utf8))
+        }
         let other = raw.compactMap { try? JSONDecoder().decode([String: String].self, from: $0) }.filter {
             inside(String(($0["at"] ?? "").prefix(10)))
         }
-        let r = Stats(all: all, now: all.filter { inside($0.day) }, notes: other, from: from, top: top).report()
+        var r = Stats(all: all, now: all.filter { inside($0.day) }, notes: other, from: from, top: top).report()
+        if !casts.isEmpty {
+            let time = Stats.time(casts.reduce(0) { $0 + $1.h.heard })
+            r.append(("Podcasts", ["\(Set(casts.map(\.h.video)).count) episodes, \(time)"]))
+        }
         if json {
             if let d = try? JSONSerialization.data(
                 withJSONObject: Dictionary(uniqueKeysWithValues: r.map { ($0.0, $0.1) }),

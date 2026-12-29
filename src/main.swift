@@ -146,6 +146,7 @@ struct Root: View {
     /// Links of YouTube Music from other apps.
     func application(_: NSApplication, open urls: [URL]) {
         for u in urls { if !lib.arrive(u, own: true) { lib.notice = "Canticum cannot open this link." } }
+        Mini.leave()  // the window may be closed, or give its place to the small player
         NSApp.activate()
     }
     // What was added on a phone is seen on coming back, not oftener than once a minute.
@@ -263,6 +264,13 @@ struct Root: View {
         return lib.isWhole ? [] : lib.shown.filter { p.contains($0.id) }
     }
     override func allows(_ i: NSMenuItem) -> Bool? {
+        // With the window closed what goes about in it would go unseen.
+        if Mini.alone,
+            [#selector(back), #selector(forward), #selector(previousTab), #selector(nextTab), #selector(closeOthers)]
+                .contains(i.action)
+        {
+            return false
+        }
         switch i.action {
         case #selector(playPause):
             i.title = player.playing ? "Pause" : "Play"
@@ -325,6 +333,10 @@ struct Root: View {
     @objc func setPace(_ i: NSMenuItem) { if let v = i.representedObject as? Float { player.setPace(v) } }
     @objc func sleep(_ i: NSMenuItem) {
         if let n = i.representedObject as? Int { player.fallAsleep(.init(minutes: n)) }
+    }
+    override func reopenTab() {
+        super.reopenTab()
+        Mini.leave()
     }
     @objc func mini() { if Mini.alone { Mini.leave() } else { Mini.show(window) } }
     /// As in Apple Music: the window goes, the music plays on, and the app ends by Quit alone.

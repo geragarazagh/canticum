@@ -240,7 +240,8 @@ struct DiscView: View {
             songs: lib.sifted(lib.songs(disc)), all: lib.songs(disc), source: .disc(disc.id),
             kind: disc.isCast ? .show(own: disc.isShow) : .disc(album: disc.isAlbum),
             under: lib.sift.isEmpty && !disc.isCast ? disc.id : nil,
-            more: page.more == nil ? nil : { lib.moreEpisodes(disc) }
+            more: page.more == nil ? nil : { lib.moreEpisodes(disc) }, stopped: disc.isCast ? sleeve.short : nil,
+            again: { lib.moreEpisodes(disc, again: true) }
         ) { head }.onGeometryChange(for: CGFloat.self) {
             $0.size.width
         } action: {
@@ -270,7 +271,9 @@ struct DiscView: View {
                     Text([page.line, page.length].filter { !$0.isEmpty }.joined(separator: " • ")).font(
                         .system(size: z(13))
                     ).foregroundStyle(.secondary)
-                    if let why = sleeve.short { Text(why).font(.system(size: z(13))).foregroundStyle(.secondary) }
+                    if let why = sleeve.short, !disc.isCast {
+                        Text(why).font(.system(size: z(13))).foregroundStyle(.secondary)
+                    }
                     if !close { buttons(d, songs).padding(.top, 8) }
                 }
                 Spacer(minLength: 0)
@@ -307,7 +310,7 @@ struct DiscView: View {
             }
             // Of a podcast only what one will hear: an episode by its own menu.
             if !songs.isEmpty, !d.isCast { SaveTool(songs: songs) { lib.shelve(d) } }
-            if !sleeve.opened { ProgressView().controlSize(.small) }
+            if !sleeve.opened, !disc.isCast || songs.isEmpty { ProgressView().controlSize(.small) }
         }.fixedSize()
     }
 }
@@ -341,6 +344,7 @@ struct Scrolled<H: View>: View {
     var songs: [Track], all: [Track], source: Source, kind: SongTable.Kind
     var under: String?  // the playlist whose like stand under the songs
     var more: (() -> Void)?  // the list has more of them: asked for when its end is near
+    var stopped: String?, again: () -> Void  // why they did not come, told where they would stand
     @State private var near = false
     @ViewBuilder var top: H
     @State private var place = ScrollPosition()
@@ -348,9 +352,12 @@ struct Scrolled<H: View>: View {
     @State private var head: CGFloat = 0
     init(
         songs: [Track], all: [Track], source: Source, kind: SongTable.Kind, under: String? = nil,
-        more: (() -> Void)? = nil, @ViewBuilder top: () -> H
+        more: (() -> Void)? = nil, stopped: String? = nil, again: @escaping () -> Void = {},
+        @ViewBuilder top: () -> H
     ) {
         self.more = more
+        self.stopped = stopped
+        self.again = again
         self.under = under
         self.songs = songs
         self.all = all
@@ -370,6 +377,14 @@ struct Scrolled<H: View>: View {
                     SongTable(songs: songs, all: all, source: source, kind: kind).scrollDisabled(true)
                         .scrollEdgeEffectHidden(true, for: .top).frame(
                             height: SongTable.heading + CGFloat(songs.count) * SongTable.row)
+                }
+                if let stopped {
+                    HStack {
+                        Text(stopped).foregroundStyle(.secondary)
+                        Button("Try Again", action: again)
+                    }.padding(20)
+                } else if more != nil {
+                    ProgressView().controlSize(.small).padding(20)
                 }
                 if let under, !lib.under(under).lists.isEmpty { Alike(id: under, edge: 20).padding(.vertical, z(24)) }
             }

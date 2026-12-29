@@ -13,6 +13,8 @@ enum Source: Codable, Hashable {
     case row(String)
     case files
     case offered(String)  // under the playlist of that id
+    /// A podcast, or YouTube's own lists of episodes.
+    var isCast: Bool { if case .disc(let id) = self { Disc(id: id, title: "").isCast } else { false } }
     /// One song tried out: it plays beside the list that is on, and that goes on after it.
     var isAlone: Bool {
         switch self {
@@ -346,6 +348,8 @@ struct Rounds: Codable, Sendable {
     @ObservationIgnored var whose: (() -> Person?)?
     private(set) var owner: Person?  // in whose name everything was done when this list was begun
     private(set) var shuffle = false
+    /// Episodes go in their order, whatever was chosen for the music.
+    var deals: Bool { shuffle && source?.isCast != true }
     private(set) var again = Again.off
     /// The speed of episodes; songs go as they were recorded.
     private(set) var pace = settings.object(forKey: "pace") as? Float ?? 1
@@ -505,7 +509,7 @@ struct Rounds: Codable, Sendable {
     private func seam(_ now: Double) {
         guard playing, current?.episode == nil, armed == nil, arming == nil, fading == 1, place.length > 0,
             place.length - now < 25,
-            let d = deck, let t = following()
+            let d = deck, let t = following(), t.episode == nil
         else { return }
         let n: Deck
         if t.id == current?.id {
@@ -570,7 +574,7 @@ struct Rounds: Codable, Sendable {
         aside = false
         way = 0
         dead = 0
-        line.begin(songs, with: t, dealt: shuffle ? rounds.order(songs, round, first: t, without: pale) : nil)
+        line.begin(songs, with: t, dealt: deals ? rounds.order(songs, round, first: t, without: pale) : nil)
         begin(t, why: ("another", why))
     }
     func play(all songs: [Track], _ from: Source, shuffled: Bool) {
@@ -592,9 +596,9 @@ struct Rounds: Codable, Sendable {
         if playing, let current {
             deck.play()
             if let h = held, journal.now == nil {
-                journal.begin(current, at: place.seconds, found ?? source, shuffle: shuffle, why: h)
+                journal.begin(current, at: place.seconds, found ?? source, shuffle: deals, why: h)
             } else {
-                journal.resumed(current, at: place.seconds, found ?? source, shuffle: shuffle)
+                journal.resumed(current, at: place.seconds, found ?? source, shuffle: deals)
             }
             held = nil
         } else {
@@ -680,9 +684,9 @@ struct Rounds: Codable, Sendable {
     }
     private func anew() -> [Track]? {
         if round2 == nil, !line.list.isEmpty {
-            var l = shuffle ? rounds.order(line.list, round, without: pale) : line.list
+            var l = deals ? rounds.order(line.list, round, without: pale) : line.list
             // The song that has just been passed over unheard is still owed, but not at once.
-            if shuffle, l.count > 2, l[0].id == current?.id { l.insert(l.removeFirst(), at: l.count / 2) }
+            if deals, l.count > 2, l[0].id == current?.id { l.insert(l.removeFirst(), at: l.count / 2) }
             round2 = l
         }
         return round2
@@ -774,7 +778,7 @@ struct Rounds: Codable, Sendable {
     }
     func playNext(_ songs: [Track]) { edit { line.playNext(songs, after: current) } }
     func queue(_ songs: [Track]) { edit { line.add(songs, after: current) } }
-    func unqueue(_ songs: [Track]) { edit { line.unqueue(songs, shuffle: shuffle) } }
+    func unqueue(_ songs: [Track]) { edit { line.unqueue(songs, shuffle: deals) } }
     func moveQueue(_ from: IndexSet, _ to: Int) { edit { line.move(from, to) } }
     func dropQueue(_ ids: Set<String>) { edit { line.drop(ids) } }
     /// Songs drawn into the queue from elsewhere.
@@ -821,7 +825,7 @@ struct Rounds: Codable, Sendable {
     /// pressed.
     func restore(_ t: Track, _ songs: [Track], _ from: Source, at s: Double, _ k: Queue.Kept) {
         source = from
-        line = Queue(songs, with: t, dealt: shuffle ? rounds.order(songs, round, first: t) : nil, k)
+        line = Queue(songs, with: t, dealt: deals ? rounds.order(songs, round, first: t) : nil, k)
         current = t
         stretch.from = s
         place.length = Double(t.seconds)
@@ -833,7 +837,8 @@ struct Rounds: Codable, Sendable {
         round2 = nil
         defer { changed?() }
         guard current != nil else { return }
-        line.reorder(dealt: on ? rounds.order(line.list, round, first: line.here, without: pale) : nil, with: current)
+        line.reorder(
+            dealt: deals ? rounds.order(line.list, round, first: line.here, without: pale) : nil, with: current)
         prepare()
     }
     /// The list changed on the screen (sorted, a song added or taken out): what comes next follows it, the song goes
@@ -841,7 +846,7 @@ struct Rounds: Codable, Sendable {
     func follow(_ songs: [Track], _ from: Source) {
         guard source == from, songs != line.list else { return }
         round2 = nil
-        line.follow(songs, left: shuffle ? Set(rounds.left(songs, round).map(\.id)) : nil)
+        line.follow(songs, left: deals ? Set(rounds.left(songs, round).map(\.id)) : nil)
         prepare()
     }
     /// A song added a moment ago got its place id from YouTube: the same song under its new name.
@@ -860,6 +865,7 @@ struct Rounds: Codable, Sendable {
     }
     func stop() {
         journal.end("stop", at: place.seconds)
+        if let c = current, c.episode != nil { stood[c.video] = place.length - place.seconds < 2 ? 0 : place.seconds }
         if sleep == .song { fallAsleep(nil) }
         closeStretch(at: place.seconds)
         tellHeard()
@@ -941,9 +947,9 @@ struct Rounds: Codable, Sendable {
         place.length = Double(t.seconds)
         held = hushed ? why?.began : nil
         if let why, !hushed {
-            journal.begin(t, at: start, found ?? source, shuffle: shuffle, why: why.began)
+            journal.begin(t, at: start, found ?? source, shuffle: deals, why: why.began)
         } else if !silent, why == nil, !fresh || journal.now == nil {
-            journal.resumed(t, at: start, found ?? source, shuffle: shuffle)
+            journal.resumed(t, at: start, found ?? source, shuffle: deals)
         }
         let d = begun ?? make(t, fresh: fresh)
         d.start = start
@@ -1125,7 +1131,10 @@ struct Rounds: Codable, Sendable {
                 }
                 if let l = p.currentItem?.duration.seconds, l.isFinite, l > 0, abs(l - self.place.length) > 0.01 {
                     self.place.length = l
-                    if self.current?.seconds == 0 { self.current?.seconds = Int(l.rounded()) }
+                    // An episode's length is told in whole minutes.
+                    if self.current?.seconds == 0 || self.current?.episode != nil {
+                        self.current?.seconds = Int(l.rounded())
+                    }
                     self.tell()
                 }
             }

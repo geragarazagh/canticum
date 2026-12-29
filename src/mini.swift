@@ -9,7 +9,7 @@ import SwiftUI
     /// Hidden with the whole app (⌘H) it is still the one that is there.
     private(set) static var shown = false
     /// The window is away, whether the small player is there or nothing at all.
-    private(set) static var alone = false
+    private(set) static var alone = false { didSet { Library.shared.away = alone } }
     private unowned let main: NSWindow
 
     static func show(_ main: NSWindow) {
@@ -95,7 +95,7 @@ import SwiftUI
             let p = l.player
             told = p.trouble != nil || l.notice != nil
             over = p.current == nil
-            asked = [l.naming != nil, l.doomed != nil, l.leaving != nil, l.whole != nil]
+            asked = [l.naming != nil, l.doomed != nil, l.leaving != nil, l.whole != nil, !l.unloading.isEmpty]
             pages = [l.called, l.askSearch]
             side = l.side
             reveal = l.reveal

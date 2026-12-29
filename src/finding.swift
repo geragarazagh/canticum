@@ -270,6 +270,14 @@ extension Library {
                     p = try await YouTube.shared.disc(d, who: active)
                 }
                 guard !Task.isCancelled else { return }
+                // Read anew, the episodes of the further pages stay, and with them the key to the next.
+                if d.isCast, let old = s.page, let last = p.songs.last,
+                    let i = old.songs.lastIndex(where: { $0.video == last.video }), i + 1 < old.songs.count
+                {
+                    let new = Set(p.songs.map(\.video))
+                    p.songs += old.songs[(i + 1)...].filter { !new.contains($0.video) }
+                    p.more = old.more
+                }
                 let had = p.next == nil ? nil : s.page?.songs
                 p.songs = had ?? facts.fill(p.songs)
                 s.page = p
@@ -288,6 +296,12 @@ extension Library {
                         if !Task.isCancelled, let l = s.page?.songs { s.page?.songs = facts.fill(l) }
                     }
                 }
+            } catch is Podcast {
+                guard !Task.isCancelled else { return }
+                let show = Screen.disc(Disc(id: "MPSP" + d.bare, title: d.title, art: d.art))
+                let here = screen == .disc(d)
+                nav.change({ $0 == .disc(d) ? show : $0 }, or: fresh)
+                if here { shown(show) }
             } catch is CancellationError {} catch {
                 if !Task.isCancelled {
                     s.opened = true
@@ -301,7 +315,9 @@ extension Library {
         }
     }
     /// The next episodes of a podcast, once the end of those shown is near.
-    func moreEpisodes(_ d: Disc) {
+    /// While words are looked for in the list it is so read to its end, or they would be looked for in a part of it.
+    func moreEpisodes(_ d: Disc, again: Bool = false) {
+        if again { sleeves[d]?.short = nil }
         guard let s = sleeves[d], s.opened, s.short == nil, let p = s.page, let key = p.more else { return }
         s.opened = false
         let who = d.isAuto || active.flatMap { has[$0]?.records } == true ? active : nil

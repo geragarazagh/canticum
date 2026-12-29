@@ -139,7 +139,12 @@ extension Library {
     /// One's own songs off YouTube Music, asked about before: nothing brings them back.
     func unload(_ songs: [Track]) {
         for t in songs {
-            guard let k = t.upload, let id = t.list, let p = playlist(id)?.who else { continue }
+            // Found by a search or lying on the disk it does not name its list.
+            guard let k = t.upload,
+                let l = playlists.first(where: { l in l.isUploads && l.tracks.contains { $0.video == t.video } }),
+                let p = l.who
+            else { continue }
+            let id = l.id
             set(id) { $0.removeAll { $0.video == t.video } }
             change("\(t.title) was not deleted.", p) { [self] in
                 try await YouTube.shared.unload(k, p)

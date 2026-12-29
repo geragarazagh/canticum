@@ -188,7 +188,7 @@ extension Library {
             Task {
                 do {
                     let t = try await YouTube.shared.song(v)
-                    guard let id = t.albumID else {
+                    guard t.episode == nil, let id = t.albumID else {
                         player.play(t, from: [t], .search(""))
                         return
                     }
@@ -248,10 +248,12 @@ extension Library {
     func toggleWhole() { whole = whole == nil ? .song : nil }
     func leaveWhole() { leave() }
     func endWhole() { whole = nil }
-    var canPickAll: Bool { whole == nil && !shown.isEmpty }
+    var canPickAll: Bool { whole == nil && !away && !shown.isEmpty }
     func pickAll() { picked = Set(shown.map(\.id)) }
     var canRemovePicked: Bool {
-        if screen == .downloads || uploaded != nil {
+        if away {
+            false
+        } else if screen == .downloads || uploaded != nil {
             whole == nil && !picked.isEmpty
         } else if case .playlist(let id) = screen {
             whole == nil && !picked.isEmpty && playlist(id)?.takes == true

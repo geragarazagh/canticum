@@ -40,6 +40,7 @@ import Observation
         }
         let old = Date.now - 30 * 86400
         var seen = Set<String>()
+        let songs = songs.filter { $0.episode == nil }
         let want = songs.filter { seen.insert($0.video).inserted && (kept.songs[$0.video].map { $0.at < old } ?? true) }
         guard !want.isEmpty else { return }
         busy = Task {

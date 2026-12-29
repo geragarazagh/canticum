@@ -19,6 +19,9 @@ import Observation
         didSet { settings.set(hidden.sorted(), forKey: "hidden") }
     }  // rows taken out of the sidebar
     var leaving: Person?  // asked whether to sign it out
+    /// The window is closed, or gives its place to the small player: nothing marked in it is seen, so nothing is done
+    /// with it.
+    var away = false
     var unloading: [Track] = []  // asked whether to delete these from what was uploaded
     var fault: String?  // why the playlists could not be brought up to date
     var notice: String?  // a change YouTube did not take
@@ -192,7 +195,7 @@ import Observation
             }
         }
         player.whose = { [weak self] in self?.active }
-        player.remembers = { [weak self] in self.flatMap { s in s.active.flatMap { s.has[$0]?.records } } == true }
+        player.remembers = { [weak self] in self.flatMap { s in s.singer.flatMap { s.has[$0]?.records } } == true }
         player.turned = { [weak self] in self?.turned($0) }
         if player.current != nil { turned(player.current) }
         player.heard = { [weak self] in self?.report($0, $1, $2) }

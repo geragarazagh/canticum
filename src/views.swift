@@ -80,7 +80,9 @@ struct SongMenu: View {
                 ) { lib.remove(Set(songs.map(\.id)), from: inPlaylist) }
             } else if songs.contains(where: { $0.upload != nil }) {
                 Divider()
-                Button("Delete from YouTube Music…", systemImage: "trash") { lib.unloading = songs }
+                Button("Delete from YouTube Music…", systemImage: "trash") {
+                    lib.unloading = songs.filter { $0.upload != nil }
+                }
             }
         }
     }
@@ -453,7 +455,7 @@ struct SongTable: View {
     }
     private var wideKind: Bool {
         switch kind {
-        case .search, .disc(false), .files: true
+        case .search, .disc(false), .files, .show: true
         default: false
         }
     }
@@ -764,7 +766,9 @@ struct ShuffleKey: View {
                 width: size + (tight ? 9 : 16), height: size + 26
             ).contentShape(.rect)
         }
-        .buttonStyle(.plain).hand().foregroundStyle(p.shuffle ? on : off).help("Shuffle").accessibilityLabel("Shuffle")
+        .buttonStyle(.plain).hand().foregroundStyle(p.deals ? on : off).disabled(p.source?.isCast == true).help(
+            "Shuffle"
+        ).accessibilityLabel("Shuffle")
         .accessibilityAddTraits(p.shuffle ? .isSelected : [])
     }
 }
@@ -874,7 +878,7 @@ struct SleepKey: View {
 /// The speed, there only while an episode of a podcast is on.
 struct PaceKey: View {
     private var lib: Library { .shared }
-    var size: CGFloat
+    var size: CGFloat, on = AnyShapeStyle(.tint), off = AnyShapeStyle(.secondary)
     var body: some View {
         let p = lib.player
         if p.current?.episode != nil {
@@ -888,7 +892,7 @@ struct PaceKey: View {
                 ).padding(.horizontal, 6).contentShape(.rect)
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hand().foregroundStyle(
-                p.pace == 1 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint)
+                p.pace == 1 ? off : on
             ).help("Speed").accessibilityLabel("Speed").accessibilityValue(Player.name(p.pace))
         }
     }

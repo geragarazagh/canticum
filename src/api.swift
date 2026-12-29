@@ -100,6 +100,8 @@ struct Disc: Codable, Hashable, Identifiable, Sendable {
     static func == (a: Disc, b: Disc) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 }
+/// What was taken for a playlist is a podcast.
+struct Podcast: Error {}
 struct DiscPage: Codable, Sendable {
     var disc: Disc, artists: [Artist] = [], line = "", length = "", text = "", songs: [Track] = [], next: String? = nil
     var more: String? = nil  // of a podcast: the key to its next twenty episodes
@@ -562,6 +564,10 @@ actor YouTube: Wire {
     /// account that keeps it, for what a guest is not shown.
     func disc(_ d: Disc, who: Person? = nil) async throws -> DiscPage {
         let j = try await music("browse", ["browseId": d.id], who: who)
+        // A link to a podcast is written as one to a playlist, and that page has no head: the podcast has its own.
+        if !d.isAlbum, !d.isCast, j.all("browseId").contains(where: { $0.string == "MPSP" + d.bare }) {
+            throw Podcast()
+        }
         guard let h = j.all("musicResponsiveHeaderRenderer").first else { throw Fault.odd() }
         var p = DiscPage(disc: d)
         p.disc.title = h["title"].text
@@ -580,8 +586,8 @@ actor YouTube: Wire {
             guard let s = j.all("musicShelfRenderer").first ?? j.all("musicPlaylistShelfRenderer").first else {
                 return p
             }
-            p.songs = cast(s, of: d.isShow ? p.disc : nil, by: p.artists)
-            p.more = Self.next(s)
+            p.songs = cast(s["contents"].array, of: d.isShow ? p.disc : nil, by: p.artists)
+            p.more = Self.next(s) ?? s["contents"].array.last?.all("continuationCommand").first?["token"].string
         } else if let s = j.all(d.isAlbum ? "musicShelfRenderer" : "musicPlaylistShelfRenderer").first {
             p.songs = s["contents"].array.compactMap { track($0["musicResponsiveListItemRenderer"]) }.enumerated().map {
                 i, t in
@@ -606,12 +612,18 @@ actor YouTube: Wire {
 
     func episodes(_ key: String, of p: DiscPage, who: Person?) async throws -> (songs: [Track], more: String?) {
         let j = try await music("browse", ["continuation": key], who: who)
-        guard let s = j.all("musicShelfContinuation").first else { return ([], nil) }
-        return (cast(s, of: p.disc.isShow ? p.disc : nil, by: p.artists), Self.next(s))
+        // Both forms YouTube Music has for a further page: a shelf's and a playlist's.
+        let s = j.all("musicShelfContinuation").first
+        let rows = s?["contents"].array ?? j.all("continuationItems").first?.array ?? []
+        if rows.isEmpty { throw Fault.odd() }  // a list cut short must not pass for the whole
+        return (
+            cast(rows, of: p.disc.isShow ? p.disc : nil, by: p.artists),
+            s.flatMap(Self.next) ?? rows.last?.all("continuationCommand").first?["token"].string
+        )
     }
     /// The episodes of a shelf. `show`: the podcast whose page it is; else each says its own.
-    private func cast(_ shelf: J, of show: Disc?, by who: [Artist]) -> [Track] {
-        shelf["contents"].array.compactMap { x -> Track? in
+    private func cast(_ rows: [J], of show: Disc?, by who: [Artist]) -> [Track] {
+        rows.compactMap { x -> Track? in
             let e = x["musicMultiRowListItemRenderer"]
             if e.there {
                 guard let v = e["onTap"]["watchEndpoint"]["videoId"].string else { return nil }
@@ -630,19 +642,8 @@ actor YouTube: Wire {
                         text: e["description"].text.replacing(#/\s+/#, with: " "),
                         part: long["playbackProgressPercentage"].number.flatMap { $0 > 0 ? $0 / 100 : nil }))
             }
-            // Those put aside come as rows of a playlist: «1d ago • podcast».
-            let r = x["musicResponsiveListItemRenderer"]
-            guard var t = track(r) else { return nil }
-            let line = column(r, 1).runs
-            let from = line.first {
-                $0["navigationEndpoint"]["browseEndpoint"]["browseId"].string?.hasPrefix("MPSP") == true
-            }
-            t.entry = nil
-            t.album = from?["text"].string
-            t.albumID = from?["navigationEndpoint"]["browseEndpoint"]["browseId"].string
-            t.artists = from.map { [Artist(name: $0["text"].string ?? "")] } ?? []
-            t.released = line.first?["text"].string.flatMap(Self.day)
-            t.episode = Episode()
+            var t = track(x["musicResponsiveListItemRenderer"])  // those put aside come as rows of a playlist
+            t?.entry = nil
             return t
         }
     }
@@ -863,12 +864,13 @@ actor YouTube: Wire {
         let album = line.first {
             $0["navigationEndpoint"]["browseEndpoint"]["browseId"].string?.hasPrefix("MPRE") == true
         }
-        return Track(
+        let t = Track(
             video: video, title: r["title"].text, artists: names(who).filter { !$0.name.isEmpty },
             seconds: r["lengthText"].text.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) },
             art: art(r["thumbnail"]),
             album: album?["text"].string, albumID: album?["navigationEndpoint"]["browseEndpoint"]["browseId"].string,
             explicit: strong(r["badges"]))
+        return Self.isEpisode(r) ? Self.aired(t, line) : t
     }
     /// The same in what the account has saved.
     func search(_ q: String, in who: Person) async throws -> Found {
@@ -1158,12 +1160,31 @@ actor YouTube: Wire {
         let album = words.first {
             $0["navigationEndpoint"]["browseEndpoint"]["browseId"].string?.hasPrefix("MPREb") == true
         }
-        return Track(
+        var t = Track(
             video: video, entry: r["playlistItemData"]["playlistSetVideoId"].string, title: column(r, 0).text,
             artists: artists, seconds: secs, art: art(r["thumbnail"]), saveToken: save,
             album: album?["text"].string, albumID: album?["navigationEndpoint"]["browseEndpoint"]["browseId"].string,
             plays: words.compactMap { $0["text"].string }.first { $0.hasSuffix(" plays") }.flatMap(count),
             explicit: strong(r["badges"]))
+        if Self.isEpisode(r) { t = Self.aired(t, words) }
+        return t
+    }
+    private static func isEpisode(_ r: J) -> Bool {
+        r.all("musicVideoType").contains { $0.string == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" }
+    }
+    /// A row that is an episode, in whatever list: its podcast and its day stand among the words where a song has its
+    /// artists and its album.
+    private static func aired(_ t: Track, _ words: [J]) -> Track {
+        var t = t
+        let show = words.first {
+            $0["navigationEndpoint"]["browseEndpoint"]["browseId"].string?.hasPrefix("MPSP") == true
+        }
+        t.album = show?["text"].string
+        t.albumID = show?["navigationEndpoint"]["browseEndpoint"]["browseId"].string
+        t.artists = show.map { [Artist(name: $0["text"].string ?? "")] } ?? []
+        t.released = words.lazy.compactMap { $0["text"].string.flatMap(day) }.first
+        t.episode = Episode()
+        return t
     }
     private func strong(_ badges: J) -> Bool? {
         badges.all("iconType").contains { $0.string == "MUSIC_EXPLICIT_BADGE" } ? true : nil

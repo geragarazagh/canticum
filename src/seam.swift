@@ -1,10 +1,9 @@
 import AVFoundation
 
 /// Where a song's own sound begins and ends, in its seconds. What YouTube's encoder has put round it is left out: up to
-/// 10 ms of nothing before the first
-/// sound and 55 ms after the last (measured on two albums whose songs run into one another), a gap that is heard where
-/// the music goes on over the seam.
-/// A silence longer than that is the musician's and stays.
+/// 10 ms of nothing before the first sound and 55 ms after the last (measured on two albums whose songs run into one
+/// another), a gap that is heard where the music goes on over the seam. A silence longer than that is the musician's
+/// and stays.
 struct Ends: Sendable, Equatable { var head: Double, tail: Double }
 
 enum Seam {
@@ -67,10 +66,9 @@ enum Seam {
         )
     }
     /// Seconds of nothing at the edge, `x` going inwards. Nothing is what lies 20 dB under the music just behind it and
-    /// under `top` in any case: −50 dB before a
-    /// song, for that is passed over; −40 dB after one, where the encoder rings on, for there nothing is cut and the
-    /// next song only begins over it.
-    /// All of it as quiet as that: the song itself is silent there.
+    /// under `top` in any case: −50 dB before a song, for that is passed over; −40 dB after one, where the encoder
+    /// rings on, for there nothing is cut and the next song only begins over it. All of it as quiet as that: the song
+    /// itself is silent there.
     private static func quiet(_ x: some Collection<Float>, _ rate: Double, _ most: Double, _ top: Float) -> Double {
         let n = Int(rate * most)
         let inner = x.dropFirst(n).prefix(Int(rate * 0.05))

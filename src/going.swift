@@ -104,7 +104,17 @@ extension Library {
         default: ""
         }
     }
-    func search(_ words: String) { if !enter(words) { query = words } }
+    /// Everywhere, wherever the field was looking before.
+    func search(_ words: String) {
+        if enter(words) { return }
+        hush = true
+        reach = .all
+        sift = []
+        query = words
+        hush = false
+        typed = words.count
+        lookUp()
+    }
     /// What is shown, named for the field that can look through it; nil: there is nothing to sift.
     var place: String? {
         switch screen {
@@ -154,8 +164,8 @@ extension Library {
         return true
     }
     /// `own`: in a tab of its own, as whatever comes from another app. A song has no page: its album is opened with the
-    /// song marked in it, and nothing begins
-    /// to play by itself; one that is on no album plays, for there is nothing to show.
+    /// song marked in it, and nothing begins to play by itself; one that is on no album plays, for there is nothing to
+    /// show.
     @discardableResult func arrive(_ u: URL, own: Bool) -> Bool {
         guard let l = Self.meant(u) else { return false }
         func go(_ s: Screen) {
@@ -252,10 +262,11 @@ extension Library {
         }
         if case .playlist(let id) = screen, canRemovePicked { remove(picked.intersection(shown.map(\.id)), from: id) }
     }
-    func know() { Shelf.shared.know(playlists.flatMap(\.tracks) + laidPages.flatMap(\.songs)) }
+    func know() { Shelf.shared.know { playlists.flatMap(\.tracks) + laidPages.flatMap(\.songs) } }
 
     /// After a trouble: the list, the song that stood still and the downloads go on.
     func again() {
+        player.forgive()
         refresh(asked: true)
         if player.current != nil, player.fault != nil { player.toggle() }
         Shelf.shared.go()

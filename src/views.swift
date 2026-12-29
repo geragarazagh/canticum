@@ -22,9 +22,9 @@ struct Cover: View {
         .frame(width: side, height: side).clipShape(shape).overlay(
             shape.strokeBorder(.primary.opacity(0.18), lineWidth: 0.5)
         )
-        .task(id: url) {
-            image = Pictures.shared.ready(url, px)
-            if image == nil { image = await Pictures.shared.load(url, px) }
+        .task(id: Pictures.Wish(url: url, px: px)) {
+            image = Pictures.shared.ready(url, px) ?? image  // bigger letters: the small one stands till the big one comes
+            if let i = await Pictures.shared.wait(url, px) { image = i }
         }
         .accessibilityHidden(true)
     }
@@ -245,6 +245,11 @@ struct SongTable: View {
     // all: what goes on after a song chosen among those the words in the field have left
     var songs: [Track], all: [Track]? = nil, source: Source, kind: Kind
     private var line: [Track] { all ?? songs }
+    /// It is the song in the player: this very place of the list that plays, or the same song in another list.
+    private func plays(_ t: Track) -> Bool {
+        guard let c = lib.player.current else { return false }
+        return c.id == t.id || (c.video == t.video && lib.player.source != source)
+    }
     var on = true  // the playlist's table lies hidden under a search: the selection is then not its own
     @State private var under: String?
     // the table is made once this is known: it keeps the widths its columns are born with
@@ -367,15 +372,14 @@ struct SongTable: View {
             // Columns that go away leave their place empty in a table that lives on: it is made anew, and shows the
             // song that plays.
             .id([narrow, tiny])
-            .onChange(of: [narrow, tiny]) {
-                if let n = lib.player.current?.id, songs.contains(where: { $0.id == n }) {
-                    DispatchQueue.main.async { scroll.scrollTo(n, anchor: .center) }
-                }
-            }
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.width
             } action: {
+                let had = wide
+                let was = [narrow, tiny]
                 wide = $0
+                guard had > 0, was != [narrow, tiny], let n = songs.first(where: plays)?.id else { return }
+                DispatchQueue.main.async { scroll.scrollTo(n, anchor: .center) }
             }
             .alternatingRowBackgrounds(.disabled)
             .contextMenu(forSelectionType: String.self) { ids in
@@ -440,7 +444,7 @@ struct SongTable: View {
     }
     private func title(_ t: Track) -> some View {
         let p = lib.player
-        let now = p.current?.id == t.id
+        let now = plays(t)
         let over = under == t.id
         return cell(t, .title) {
             HStack(spacing: 10) {
@@ -480,7 +484,7 @@ struct SongTable: View {
                         Explicit(t: t, size: z(12))
                     }
                     if narrow, kind != .artist, !album {
-                        Text(t.artist).font(.system(size: z(11))).foregroundStyle(.secondary).lineLimit(1)
+                        Names(artists: t.artists).font(.system(size: z(11))).foregroundStyle(.secondary)
                     }
                 }
                 if p.queued.contains(where: { $0.id == t.id }) {
@@ -515,19 +519,25 @@ struct SongTable: View {
         cell(t, .artist) {
             // The name leads to its page, as a channel's does in Vidimus; the ways to the others are in the song's
             // menu.
-            HStack(spacing: 0) {
-                if let a = t.artists.first {
-                    Way(name: a.name, to: a.id == nil ? nil : .artist(a), help: "Go to Artist").layoutPriority(1)
-                }
-                if t.artists.count > 1 {
-                    Text(", " + t.artists.dropFirst().map(\.name).joined(separator: ", ")).foregroundStyle(.secondary)
-                        .lineLimit(1).frame(minWidth: 0, alignment: .leading).clipped()
-                }
-            }
+            Names(artists: t.artists)
         }
     }
     private func figure(_ t: Track, _ c: Column, _ s: String) -> some View {
         cell(t, c) { Text(s).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
+    }
+}
+private struct Names: View {
+    var artists: [Artist]
+    var body: some View {
+        HStack(spacing: 0) {
+            if let a = artists.first {
+                Way(name: a.name, to: a.id == nil ? nil : .artist(a), help: "Go to Artist").layoutPriority(1)
+            }
+            if artists.count > 1 {
+                Text(", " + artists.dropFirst().map(\.name).joined(separator: ", ")).foregroundStyle(.secondary)
+                    .lineLimit(1).frame(minWidth: 0, alignment: .leading).clipped()
+            }
+        }
     }
 }
 /// Beside a found song: the playlists it is in, or a plus. Both open the choice of a playlist.
@@ -562,7 +572,9 @@ struct Round: View {
     var body: some View {
         Group { if let image { Image(nsImage: image).resizable().scaledToFill() } else { Circle().fill(.quaternary) } }
             .frame(width: side, height: side).clipShape(Circle())
-            .task(id: url) { image = await Pictures.shared.load(url, Int(side * 2)) }.accessibilityHidden(true)
+            .task(id: Pictures.Wish(url: url, px: Int(side * 2))) {
+                image = await Pictures.shared.wait(url, Int(side * 2)) ?? image
+            }.accessibilityHidden(true)
     }
 }
 
@@ -830,8 +842,7 @@ struct Times: View {
 }
 
 /// Stands in the toolbar only while songs of the shown playlist are not on the disk: a press saves them all, a press on
-/// the ring stops. The last one
-/// saved, a tick for a moment, and it goes.
+/// the ring stops. The last one saved, a tick for a moment, and it goes.
 struct Download: View {
     var p: Playlist
     static func stands(_ p: Playlist, _ ticked: String?) -> Bool {

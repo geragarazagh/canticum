@@ -7,6 +7,7 @@ extension Library {
     func refresh(asked: Bool = false) {
         if asked {
             told = []
+            player.forgive()
             switch screen {
             case .artist(let a): load(a)
             case .search(let q), .library(let q): ask(q)
@@ -40,9 +41,8 @@ extension Library {
                 }
                 do {
                     // For a few seconds after a change YouTube may still give the list as it was (seen 2026-12-25: a
-                    // song taken out
-                    // came back on the screen). So a list that disagrees soon after a change made here is asked for
-                    // again before it is believed.
+                    // song taken out came back on the screen). So a list that disagrees soon after a change made here
+                    // is asked for again before it is believed.
                     let old = sure.filter { $0.who == p }
                     var l = try await read(p, all)
                     for _ in 0..<3 where changed > .now - 20 && !changing && places(l) != places(old) {
@@ -167,11 +167,12 @@ extension Library {
                             of: q.id, who: p, known: all ? [] : old?.tracks ?? [], size: old?.size,
                             head: { j in await seen.put(YouTube.privacy(j), YouTube.size(j)) })
                         return (i, t, await seen.privacy, await seen.size)
-                    } catch let f as Fault where q.own == false && !q.isLiked {
-                        // Somebody else's, deleted or closed since: it does not hold up the account's own.
+                    } catch let f as Fault {
+                        // One that cannot be read (somebody else's, closed since; a form not known here) stands as it
+                        // was and does not hold up the others.
                         switch f {
-                        case .offline, .slow, .unwell: throw f
-                        default: return (i, old?.tracks ?? [], nil, old?.size)
+                        case .refused, .changed: return (i, old?.tracks ?? [], old?.privacy, old?.size)
+                        default: throw f
                         }
                     }
                 }

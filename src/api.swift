@@ -1,7 +1,6 @@
 import Foundation
 // YouTube Music as this app needs it. An account's own things and the sound go through its sign-in; search, albums and
-// artists as a guest, so that an
-// account is touched as little as may be.
+// artists as a guest, so that an account is touched as little as may be.
 
 /// Where the app keeps what it knows; a check gives a folder of its own, so that it never touches the real library.
 enum AppFolder {
@@ -195,8 +194,7 @@ actor YouTube: Wire {
     private var plain: [Person: Int] = [:]
 
     /// The best the accounts give: AAC at 256 kbps with Premium, else 128. With no account signed in there is no sound:
-    /// it never
-    /// goes on in a guest's name.
+    /// it never goes on in a guest's name.
     func sound(_ video: String, fresh: Bool = false) async throws -> Sound {
         if !fresh, let s = sounds[video], s.until > .now { return s }
         if !fresh, let a = asking[video] { return try await a.value }
@@ -391,10 +389,13 @@ actor YouTube: Wire {
                     art: art(t["thumbnailRenderer"]), tracks: [], who: who, own: own)
             }
             guard let n = next else { break }
-            let c = try await music("browse", ["continuation": n], who: who).all("gridContinuation").first
-            items = c?["items"].array ?? []
-            next = c?["continuations"][0]["nextContinuationData"]["continuation"].string
+            guard let c = try await music("browse", ["continuation": n], who: who).all("gridContinuation").first
+            else { throw Fault.odd() }  // a list cut short must not pass for the whole
+            items = c["items"].array
+            next = c["continuations"][0]["nextContinuationData"]["continuation"].string
         }
+        // Everybody's list has Liked Music at least.
+        if out.isEmpty, !grid["items"].array.isEmpty { throw Fault.odd() }
         if !out.contains(where: \.isLiked) {
             out.insert(
                 Playlist(id: Playlist.liked(who), title: "Liked Music", art: nil, tracks: [], who: who, own: false),
@@ -404,9 +405,8 @@ actor YouTube: Wire {
     }
 
     /// `known`: what a long list held last time, `size`: the line under its name then («2,535 songs • 160 hours»). If
-    /// neither that nor its first page has
-    /// changed, it is taken to be the same: a few thousand likes are not read anew every time the app comes to the
-    /// front. `head` hears what the playlist says of itself.
+    /// neither that nor its first page has changed, it is taken to be the same: a few thousand likes are not read anew
+    /// every time the app comes to the front. `head` hears what the playlist says of itself.
     func tracks(
         of list: String, who: Person?, known: [Track] = [], size: String? = nil,
         head: (@Sendable (J) async -> Void)? = nil, part: (@Sendable ([Track]) async -> Void)? = nil
@@ -421,7 +421,10 @@ actor YouTube: Wire {
         var out: [Track] = []
         var items = shelf["contents"].array
         while true {
-            out += items.compactMap { track($0["musicResponsiveListItemRenderer"]) }.map {
+            let read = items.compactMap { track($0["musicResponsiveListItemRenderer"]) }
+            // Rows are there and not one is a song: they have another form now, the playlist is not empty.
+            if read.isEmpty, items.contains(where: { !$0["continuationItemRenderer"].there }) { throw Fault.odd() }
+            out += read.map {
                 var t = $0
                 t.list = list
                 return t
@@ -451,7 +454,10 @@ actor YouTube: Wire {
         var out: [J] = []
         while true {
             let g = j.all("gridRenderer").first ?? j.all("gridContinuation").first
-            guard let g else { return out }
+            guard let g else {
+                if out.isEmpty { return out }  // nothing is saved: the page has no grid
+                throw Fault.odd()
+            }
             out += g["items"].array
             guard let n = g["continuations"][0]["nextContinuationData"]["continuation"].string else { return out }
             j = try await music("browse", ["continuation": n], who: who)
@@ -487,8 +493,7 @@ actor YouTube: Wire {
     }
 
     /// An album with its songs, or a playlist of somebody else's, its first page; the rest: `tracks(of:)`. `who`: an
-    /// account that keeps it, for what a
-    /// guest is not shown.
+    /// account that keeps it, for what a guest is not shown.
     func disc(_ d: Disc, who: Person? = nil) async throws -> DiscPage {
         let j = try await music("browse", ["browseId": d.id], who: who)
         guard let h = j.all("musicResponsiveHeaderRenderer").first else { throw Fault.odd() }
@@ -559,7 +564,7 @@ actor YouTube: Wire {
             c.queryItems =
                 (c.queryItems ?? []).filter { q[$0.name] == nil }
                 + q.map { URLQueryItem(name: $0.key, value: $0.value) }
-            guard let to = c.url, to.host()?.hasSuffix("youtube.com") == true else { return }
+            guard let to = c.url, to.host()?.hasSuffix(".youtube.com") == true else { return }
             var r = URLRequest(url: to)
             r.setValue(Self.siteAgent, forHTTPHeaderField: "User-Agent")
             r.setValue(h["Cookie"], forHTTPHeaderField: "Cookie")
@@ -615,7 +620,8 @@ actor YouTube: Wire {
     }
     /// The words as YouTube Music has them, nil where it has none. With times only its phone apps are given them; asked
     /// as one, without an account.
-    func lyrics(_ key: String) async throws -> Lyrics? {
+    /// `sure`: false where the times could not be asked for; then the words are not kept, and asked for again.
+    func lyrics(_ key: String) async throws -> (Lyrics?, sure: Bool) {
         var r = URLRequest(url: URL(string: "\(Self.origin)/youtubei/v1/browse?prettyPrint=false")!)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -628,7 +634,8 @@ actor YouTube: Wire {
                 "client": ["clientName": "ANDROID_MUSIC", "clientVersion": "7.21.50", "hl": "en", "gl": Self.land]
             ],
         ])
-        if let j = try? J(data: await send(r)), let d = j.all("timedLyricsModel").first?["lyricsData"] {
+        let timed = try? J(data: await send(r))
+        if let d = timed?.all("timedLyricsModel").first?["lyricsData"] {
             let l = d["timedLyricsData"].array.compactMap { x in
                 x["lyricLine"].string.map {
                     Lyrics.Line(
@@ -636,12 +643,13 @@ actor YouTube: Wire {
                         start: x["cueRange"]["startTimeMilliseconds"].string.flatMap(Double.init).map { $0 / 1000 })
                 }
             }
-            if !l.isEmpty { return Lyrics(lines: l, source: d["sourceMessage"].string ?? "") }
+            if !l.isEmpty { return (Lyrics(lines: l, source: d["sourceMessage"].string ?? ""), true) }
         }
         let j = try await music("browse", ["browseId": key])
         guard let s = j.all("musicDescriptionShelfRenderer").first, case let w = s["description"].text, !w.isEmpty
-        else { return nil }
-        return Lyrics(lines: w.components(separatedBy: .newlines).map { .init(text: $0) }, source: s["footer"].text)
+        else { return (nil, timed != nil) }
+        let l = w.components(separatedBy: .newlines).map { Lyrics.Line(text: $0) }
+        return (Lyrics(lines: l, source: s["footer"].text), timed != nil)
     }
 
     struct Found: Sendable {
@@ -746,8 +754,7 @@ actor YouTube: Wire {
             try? await within(3) { try await Self.head(self.music("browse", ["browseId": id], hl: hl)) }
         }
         // In the first language of this Mac that is not English, wherever English stands among them: who reads another
-        // tongue is told in it, and the
-        // English text is on the page itself.
+        // tongue is told in it, and the English text is on the page itself.
         let tongues = Locale.preferredLanguages.compactMap { $0.split(separator: "-").first.map(String.init) }.filter {
             $0 != "en"
         }.reduce(into: [String]()) { if !$0.contains($1), $0.count < 2 { $0.append($1) } }

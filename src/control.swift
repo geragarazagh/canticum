@@ -75,7 +75,15 @@ import AppKit
         }
         func list(_ n: String) -> Playlist? {
             let all = lib.playlists.filter { $0.who == lib.active } + lib.playlists.filter { $0.who != lib.active }
-            return all.first { $0.id == n } ?? all.first { $0.title.localizedCaseInsensitiveCompare(n) == .orderedSame }
+            let l =
+                all.first { $0.id == n } ?? all.first { $0.title.localizedCaseInsensitiveCompare(n) == .orderedSame }
+            // One just made has no number at YouTube for a moment.
+            return l.flatMap { lib.isNew($0) ? nil : $0 }
+        }
+        switch Port.common(w, lib) {
+        case .say(let s): return s
+        case .done: return status
+        case .unknown: break
         }
         switch w.first {
         case "status": break
@@ -171,7 +179,9 @@ import AppKit
             guard let l = lib.sung.lyrics else { return lib.sung.known ? "!it has no words" : "!not known yet" }
             return l.lines.map { "\($0.start.map { String(format: "%.2f", $0) } ?? "")\t\($0.text)" }.joined(
                 separator: "\n") + "\n" + l.source
-        case "side": lib.side = Side(rawValue: rest)
+        case "side":
+            guard rest == "off" || Side(rawValue: rest) != nil else { return "!side queue, lyrics or off" }
+            lib.side = Side(rawValue: rest)
         case "library":
             lib.reach = .library
             lib.query = rest
@@ -183,6 +193,7 @@ import AppKit
             guard case .playlist(let id) = lib.screen, w.count == 3, let n = Int(w[1]), let m = Int(w[2]),
                 let l = lib.playlist(id)?.tracks, l.indices.contains(n - 1), m > 0, m <= l.count + 1
             else { return "!arrange NUMBER BEFORE" }
+            guard l.map(\.id) == lib.shown.map(\.id) else { return "!it is sorted or sifted: sort none, sift" }
             lib.arrange([l[n - 1].id], before: m <= l.count ? l[m - 1].id : nil, in: id)
         case "cover":
             let x = rest.components(separatedBy: " = ")
@@ -237,11 +248,15 @@ import AppKit
             guard w.count > 2, let n = Int(w[1]), lib.shown.indices.contains(n - 1),
                 let l = list(w.dropFirst(2).joined(separator: " "))
             else { return "!add NUMBER PLAYLIST" }
-            lib.add([lib.shown[n - 1]], to: l.id)
+            let t = lib.shown[n - 1]
+            guard l.takes else { return "!\(l.title) is not one's own" }
+            guard !lib.homes(t).contains(where: { $0.id == l.id }) else { return "!\(t.title) is in \(l.title)" }
+            lib.add([t], to: l.id)
         case "remove":
             guard case .playlist(let id) = lib.screen, let n = Int(rest), lib.shown.indices.contains(n - 1) else {
                 return "!remove: a number of the shown playlist"
             }
+            guard lib.playlist(id)?.takes == true else { return "!it is not one's own" }
             lib.remove([lib.shown[n - 1].id], from: id)
         case "new":
             guard !rest.isEmpty else { return "!new TITLE" }
@@ -263,30 +278,9 @@ import AppKit
                     + same.map { "\($0.id) (\($0.tracks.count) songs, \($0.who?.name ?? ""))" }.joined(separator: ", ")
             }
             lib.delete(l)
-        case "tabs":
-            return lib.leaves.enumerated().map {
-                "\($0 + 1)\t\($1 === lib.leaf ? "*" : " ")\t\(lib.sounds($1) ? "playing" : "still")\t\(lib.name($1))"
-            }.joined(separator: "\n")
-        case "new-tab": lib.nav.new()
-        case "reopen": lib.nav.reopen()
-        case "double":
-            guard let n = Int(rest), lib.leaves.indices.contains(n - 1) else { return "!double NUMBER of tabs" }
-            lib.nav.double(lib.leaves[n - 1])
-        case "move":
-            guard w.count == 3, let n = Int(w[1]), let m = Int(w[2]), lib.leaves.indices.contains(n - 1),
-                lib.leaves.indices.contains(m - 1)
-            else { return "!move NUMBER PLACE of tabs" }
-            lib.nav.move(lib.leaves[n - 1], to: m - 1)
-        case "tab", "shut":
-            guard let n = Int(rest), lib.leaves.indices.contains(n - 1) else { return "!\(w[0]) NUMBER of tabs" }
-            if w[0] == "tab" { lib.select(lib.leaves[n - 1]) } else { lib.shut(lib.leaves[n - 1]) }
         case "aside":
             guard let l = list(rest) else { return "!no such playlist: \(rest)" }
             lib.aside(.playlist(l.id), name: l.title)
-        case "back": lib.goBack()
-        case "forward": lib.goForward()
-        case "undo": lib.undo.undo()
-        case "redo": lib.undo.redo()
         case "download":
             let l = rest == "all" ? lib.playlists.filter(\.mine).flatMap(\.tracks) : list(rest)?.tracks
             guard let l else { return "!no such playlist: \(rest)" }
@@ -309,7 +303,7 @@ import AppKit
         case "show":
             guard let l = list(rest) else { return "!no such playlist: \(rest)" }
             lib.open(.playlist(l.id))
-        case "search": lib.query = rest
+        case "search": lib.search(rest)
         case "artist":
             guard
                 let a = lib.find(lib.screen).artists.first(where: {
@@ -337,9 +331,13 @@ import AppKit
                 if Genres.on { Genres.shared.want(lib.playlists.filter(\.mine).flatMap(\.tracks)) }
             }
             return Genres.on ? "on" : "off"
-        case "refresh": lib.refresh(asked: true)
         default: return "!unknown: \(w.first ?? "")\n" + help
         }
+        return status
+    }
+    /// How it stands now.
+    private static var status: String {
+        let p = lib.player
         let o: [String: Any] = [
             "song": p.current?.title ?? "", "artist": p.current?.artist ?? "", "id": p.current?.id ?? "",
             "playing": p.playing, "position": (p.place.seconds * 100).rounded() / 100, "length": p.place.length,

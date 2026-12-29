@@ -158,8 +158,8 @@ struct Trouble: Equatable {
     }
 
     // The seam: this song begins at the very moment the one before it ends, by the clock of the sound itself (0.05 ms
-    // off, measured, from the disk and from the
-    // stream alike). Begun by the news that the other has ended it came a tenth of a second late.
+    // off, measured, from the disk and from the stream alike). Begun by the news that the other has ended it came a
+    // tenth of a second late.
 
     private(set) var ends: Ends?
     private var measured: Task<Void, Never>?, misses = 0, sound: YouTube.Sound?
@@ -187,8 +187,7 @@ struct Trouble: Equatable {
     /// Known already from another player of the same song.
     func take(_ e: Ends?) { if ends == nil { ends = e } }
     /// Each song is evened out by itself, and between two songs of one album that run into one another the music would
-    /// leap: the second begins as loud as the
-    /// first and comes to its own loudness over ten seconds, which is not heard.
+    /// leap: the second begins as loud as the first and comes to its own loudness over ten seconds, which is not heard.
     func lean(on d: Deck) {
         lean = d.lean ?? d.gain
         player?.volume = (lean ?? gain) * loud
@@ -294,10 +293,8 @@ struct Rounds: Codable, Sendable {
         return songs.filter { heard[$0.video] ?? 0 <= b }
     }
     /// The whole list in the order it will go: `first`, then the songs still left, then, as the next round, the ones
-    /// that have sounded.
-    /// In each part the half of the list that rested longest goes before the other half, so that the last songs of one
-    /// round
-    /// do not open the next: between two times of one song there is always half the list.
+    /// that have sounded. In each part the half of the list that rested longest goes before the other half, so that the
+    /// last songs of one round do not open the next: between two times of one song there is always half the list.
     mutating func order(_ songs: [Track], _ list: String?, first: Track? = nil, without refused: Set<String> = [])
         -> [Track]
     {
@@ -350,6 +347,11 @@ struct Rounds: Codable, Sendable {
     var trouble: Trouble?  // the account's way is broken: said on the screen
     // songs YouTube does not give, with its reason: passed over, shown pale
     private(set) var refused: [String: String] = [:]
+    /// Refresh, or another sign-in: it may give them now.
+    func forgive() {
+        refused = [:]
+        dead = 0
+    }
     private(set) var loading = false  // to sound, and not yet sounding
     @ObservationIgnored var changed: (() -> Void)?  // something to remember for the next launch, at once
     @ObservationIgnored var moved: (() -> Void)?  // the same, but it comes thirty times a second under a held key

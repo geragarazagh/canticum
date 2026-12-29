@@ -323,8 +323,8 @@ extension Library {
                 }).value
             else { throw Fault.refused("This file is not a picture.") }
             // A cover of one's own that is there now is taken first, as big as YouTube still gives it; without it
-            // nothing is replaced, for it could not be put
-            // back. The one YouTube makes of the songs cannot be: it has no key for that.
+            // nothing is replaced, for it could not be put back. The one YouTube makes of the songs cannot be: it has
+            // no key for that.
             var old: Picture?
             if let u = try await YouTube.shared.cover(of: id, who), u.contains("studio_square_thumbnail") {
                 guard let at = URL(string: u), let b = await Pictures.shared.bytes(at) else {

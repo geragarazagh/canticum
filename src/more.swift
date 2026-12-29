@@ -104,8 +104,9 @@ extension Library {
             learned(t.video, a.like, p, was: old)
             guard kept == nil else { return }
             do {
-                let l = if let k = a.words { try await YouTube.shared.lyrics(k) } else { nil as Lyrics? }
-                if let l { Disk.write(l, file) }
+                let (l, sure) =
+                    if let k = a.words { try await YouTube.shared.lyrics(k) } else { (nil as Lyrics?, true) }
+                if let l, sure { Disk.write(l, file) }
                 if sung.video == t.video {
                     sung.lyrics = l
                     sung.known = true
@@ -120,8 +121,7 @@ extension Library {
     }
 
     /// An account whose watch history is on is told what has sounded, as the site tells it: its Home and its recap live
-    /// by that. Where history is off
-    /// nothing is told.
+    /// by that. Where history is off nothing is told.
     func report(_ t: Track, _ from: Double, _ to: Double) {
         guard let p = singer, has[p]?.records == true else { return }
         let before = Self.telling

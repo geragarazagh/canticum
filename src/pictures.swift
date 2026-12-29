@@ -7,6 +7,17 @@ import SwiftUI
         var image: CGImage, focus: Double
         var wide: Double { Double(image.width) / Double(image.height) }
     }  // @unchecked: a CGImage is never changed once made
+    struct Wish: Equatable { var url: String?, px: Int }
+    /// One that did not come is asked for again, ever more seldom, as long as its place is on the screen.
+    func wait(_ url: String?, _ px: Int) async -> NSImage? {
+        guard url != nil else { return nil }
+        for pause in [0, 3, 15, 60, 300] {
+            if pause > 0 { try? await Task.sleep(for: .seconds(pause)) }
+            if Task.isCancelled { return nil }
+            if let i = await load(url, px) { return i }
+        }
+        return nil
+    }
     private let memory = NSCache<NSString, NSImage>()
     private var jobs: [String: Task<NSImage?, Never>] = [:]
     private var shots: [(String, Shot)] = []  // the photos of the last artists; one is some 15 MB

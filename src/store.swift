@@ -180,7 +180,7 @@ import Observation
             return
         }
         have[t.video] = nil
-        try? FileManager.default.removeItem(at: f.url)
+        try? FileManager.default.trashItem(at: f.url, resultingItemURL: nil)
         keep()
         want([t])
     }
@@ -191,7 +191,11 @@ import Observation
     /// A playlist as its button tells it. Songs in the line are under way, even while the line rests for half a minute.
     func state(_ l: [Track]) -> Keeping {
         let gone = missing(l)
-        if gone.isEmpty { return .yes }
+        if gone.isEmpty {
+            // Nothing more can be brought; none of it is here, though: YouTube refuses these.
+            let here = l.contains { have[$0.video] != nil }
+            return here || l.isEmpty ? .yes : .stopped(l.compactMap { failed[$0.video] }.first ?? "")
+        }
         let v = Set(waiting.map(\.video))
         // one song of it on its way is not the list on its way
         guard gone.allSatisfy({ v.contains($0.video) }) else { return .no }
@@ -230,11 +234,11 @@ import Observation
     }
     /// The songs saved before their names were kept with them: as the playlists and albums have them, or else as the
     /// file is called.
-    func know(_ all: [Track]) {
+    func know(_ all: () -> [Track]) {
         // One read off its file's name has no cover: it is put right when a list that knows it has come.
-        func bare(_ s: Saved) -> Bool { s.track?.art == nil }
+        func bare(_ s: Saved) -> Bool { s.track?.art == nil || s.track?.explicit == nil }
         guard have.values.contains(where: { bare($0) || $0.size == nil }) else { return }
-        let by = Dictionary(all.map { ($0.video, $0) }, uniquingKeysWith: { a, _ in a })
+        let by = Dictionary(all().map { ($0.video, $0) }, uniquingKeysWith: { a, _ in a })
         for (v, s) in have where s.track == nil || s.size == nil || (bare(s) && by[v] != nil) {
             var t =
                 (bare(s) ? by[v] : nil) ?? s.track

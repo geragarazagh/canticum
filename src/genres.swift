@@ -1,9 +1,8 @@
 import Foundation
 
 /// YouTube Music tells no genre, so it comes from outside, for the statistics: of a song from Apple's open catalogue
-/// (iTunes Search, no key),
-/// of an artist, finer and with the country, from MusicBrainz (genres voted by people). Asked once for each, slowly,
-/// behind everything else.
+/// (iTunes Search, no key), of an artist, finer and with the country, from MusicBrainz (genres voted by people). Asked
+/// once for each, slowly, behind everything else.
 @MainActor final class Genres {
     /// Names of songs and artists go out to Apple and MusicBrainz for it, so it is done only for who asks:
     /// `canticum-cli genres on`.
@@ -57,7 +56,7 @@ import Foundation
     // is «currently busy» for everybody (measured 2026-12-26). A refusal or a cut line ends the round; the next launch
     // goes on.
     private func apple() async {
-        while let t = songs.last {
+        while Self.on, let t = songs.last {
             guard let g = await Self.apple(t) else {
                 songs = []
                 return
@@ -69,7 +68,7 @@ import Foundation
         }
     }
     private func brainz() async {
-        while let n = artists.last {
+        while Self.on, let n = artists.last {
             guard let m = await Self.brainz(n) else {
                 artists = []
                 return

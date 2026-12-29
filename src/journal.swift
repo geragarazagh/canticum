@@ -1,11 +1,10 @@
 import AudioToolbox
 import AppKit
 
-/// Everything that is heard and done here, a line of JSON each, to sum up a month or a year.
-/// A line holds what happened, never a judgement of it: what a skip is, what counts as heard, is decided by the one who
-/// reads (stats.swift),
-/// so that a better question can still be asked of an old line. One file a month in the app's folder; nothing leaves
-/// this Mac.
+/// Everything that is heard and done here, a line of JSON each, to sum up a month or a year. A line holds what
+/// happened, never a judgement of it: what a skip is, what counts as heard, is decided by the one who reads
+/// (stats.swift), so that a better question can still be asked of an old line. One file a month in the app's folder;
+/// nothing leaves this Mac.
 struct Heard: Codable, Sendable {
     /// Something done while the song was on. `t` in seconds since `at`, `pos` where the song was.
     struct Act: Codable, Sendable {

@@ -230,7 +230,7 @@ struct MiniView: View {
         let p = lib.player
         let n = heard == 0 ? "Sound On" : "Mute"
         return Button {
-            p.muted.toggle()
+            if p.volume == 0 { p.loud(0.5) } else { p.muted.toggle() }
         } label: {
             Image(systemName: heard == 0 ? "speaker.slash.fill" : "speaker.wave.3.fill", variableValue: Double(heard))
                 .font(.system(size: z(13), weight: .medium)).turns(heard == 0 ? "0" : "1").frame(

@@ -30,7 +30,7 @@ extension Library {
     func askOut(_ p: Person) { leaving = p }
     /// The account and all that is kept of it here goes; at Google nothing changes, and the songs on the disk stay.
     func signOut(_ p: Person) {
-        Session.remove(p)
+        if !Session.remove(p) { tell("The Keychain has kept the sign-in of \(p.name).") }
         Person.remove(p)
         people = Person.cards
         signed.remove(p)

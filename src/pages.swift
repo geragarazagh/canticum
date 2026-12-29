@@ -5,7 +5,9 @@ import SwiftUI
 /// A cover with two lines under it. A press opens it; a song plays.
 struct TileView: View {
     private var lib: Library { .shared }
-    var tile: Tile, side: CGFloat, play: (Track) -> Void = { Library.shared.player.play($0, from: [$0], .search("")) }
+    var tile: Tile, side: CGFloat
+    /// What goes on after a song: the row it stands in.
+    var songs: [Track]? = nil, source = Source.search("")
     @State private var over = false
     var body: some View {
         switch tile {
@@ -22,13 +24,13 @@ struct TileView: View {
                 }
         case .song(let t):
             Button {
-                play(t)
+                lib.player.play(t, from: songs ?? [t], source)
             } label: {
                 words(t.title, t.artist) {
                     Cover(url: t.art, side: side).overlay { if over { Mark(icon: "play.fill", side: side) } }
                 }
             }.buttonStyle(.plain).hand().onHover { over = $0 }
-                .contextMenu { SongMenu(songs: [t], list: [t], source: .search(""), inPlaylist: nil) }
+                .contextMenu { SongMenu(songs: [t], list: songs ?? [t], source: source, inPlaylist: nil) }
         }
     }
     private struct Mark: View {
@@ -166,7 +168,7 @@ private struct RowView: View {
                 } else {
                     LazyHStack(alignment: .top, spacing: z(20)) {
                         ForEach(row.tiles) {
-                            TileView(tile: $0, side: Covers.side) { lib.player.play($0, from: songs, source) }
+                            TileView(tile: $0, side: Covers.side, songs: songs, source: source)
                         }
                     }.padding(.horizontal, 20)
                 }
@@ -446,8 +448,7 @@ struct QueueView: View {
 }
 
 /// The words of the song: the line being sung is lit and kept in the middle; a press on a line goes there. Scrolled by
-/// hand, they stay where they were put
-/// for some seconds.
+/// hand, they stay where they were put for some seconds.
 struct LyricsView: View {
     private var lib: Library { .shared }
     var size: CGFloat, middle = false

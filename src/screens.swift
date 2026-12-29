@@ -33,7 +33,7 @@ struct Sort: Codable, Hashable {
     struct Kept {}
     var kept: Kept? {
         get { nil }
-        set {}
+        set { _ = newValue }
     }
 }
 /// What an account has besides its playlists. Kept on the disk, so that its pages are there at once.

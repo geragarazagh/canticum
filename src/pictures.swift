@@ -3,10 +3,10 @@ import SwiftUI
 /// Covers: in memory while the app runs, on disk in the app's own folder.
 @MainActor final class Pictures {
     static let shared = Pictures()
-    struct Shot: @unchecked Sendable {
+    struct Shot: @unchecked Sendable {  // a CGImage is never changed once made
         var image: CGImage, focus: Double
         var wide: Double { Double(image.width) / Double(image.height) }
-    }  // @unchecked: a CGImage is never changed once made
+    }
     struct Wish: Equatable {
         var url: String?
         var px: Int

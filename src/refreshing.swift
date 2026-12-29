@@ -218,10 +218,10 @@ extension Library {
     func keepHas() {
         Disk.write(Dictionary(uniqueKeysWithValues: has.map { ($0.key.id, $0.value) }), hasFile)
     }
-    /// Liked Music by its songs alone: the number of a place there is YouTube's own business.
     private func names(_ l: [Playlist]) -> [String] {
         l.sorted { $0.id < $1.id }.map { $0.title + " " + ($0.privacy ?? "") }
     }
+    /// Liked Music by its songs alone: the number of a place there is YouTube's own business.
     private func places(_ l: [Playlist]) -> [[String]] {
         l.sorted { $0.id < $1.id }.map { p in [p.id] + p.tracks.map { p.isLiked ? $0.video : $0.id } }
     }

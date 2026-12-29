@@ -25,7 +25,7 @@ import Foundation
         var songs: [String: Song] = [:]
         var artists: [String: Maker] = [:]
     }  // by video; by the artist's name
-    nonisolated static let file = Library.folder.appending(path: "genres.json")
+    nonisolated static let file = AppFolder.url.appending(path: "genres.json")
     nonisolated static func load() -> Kept {
         Disk.read(Kept.self, file) ?? Kept()
     }
@@ -42,7 +42,7 @@ import Foundation
         artists += l.compactMap { $0.artists.first?.name }.filter { n in
             !n.isEmpty && (kept.artists[n].map { $0.genres.isEmpty && $0.at < old } ?? true) && a.insert(n).inserted
         }
-        guard running == nil, !(songs.isEmpty && artists.isEmpty), Library.test == nil else { return }
+        guard running == nil, !(songs.isEmpty && artists.isEmpty), AppFolder.test == nil else { return }
         running = Task {
             try? await Task.sleep(for: .seconds(20))
             async let one: () = apple()

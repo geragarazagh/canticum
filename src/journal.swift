@@ -45,7 +45,7 @@ struct Heard: Codable, Sendable {
 }
 
 @MainActor final class Journal {
-    nonisolated static let folder = Library.folder.appending(path: "Journal")
+    nonisolated static let folder = AppFolder.url.appending(path: "Journal")
     private(set) var now: Heard?
     /// What a list is called: the player itself does not know.
     var named: (Source) -> Heard.From = { _ in .init(kind: "?") }

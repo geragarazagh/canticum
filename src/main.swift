@@ -126,15 +126,19 @@ struct Root: View {
         window.orderOut(nil)
         Task {
             if let telling { _ = try? await within(3) { await telling.value } }
-            if let l = await lib.settled() {
+            while let l = await lib.settled() {
                 let a = NSAlert()
-                a.messageText = "Not everything reached YouTube Music."
+                a.messageText = "Not everything has reached YouTube Music."
                 a.informativeText = l
-                a.addButton(withTitle: "Quit")
+                a.addButton(withTitle: lib.changing ? "Wait" : "Quit")
+                if lib.changing { a.addButton(withTitle: "Quit") }
                 NSApp.activate()
                 // a Mac being shut down is not held up for ever
-                DispatchQueue.main.asyncAfter(deadline: .now() + 60) { NSApp.abortModal() }
-                a.runModal()
+                let late = DispatchWorkItem { NSApp.abortModal() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: late)
+                let r = a.runModal()
+                late.cancel()
+                if !lib.changing || r != .alertFirstButtonReturn { break }
             }
             NSApp.reply(toApplicationShouldTerminate: true)
         }

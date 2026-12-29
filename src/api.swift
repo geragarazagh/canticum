@@ -139,37 +139,14 @@ func short(_ n: Int) -> String {
         : n >= 1_000_000 ? "\(n / 1_000_000)M" : n >= 1000 ? "\(n / 1000)K" : "\(n)"
 }
 
-private final class Once: @unchecked Sendable {
-    private var done = false
-    private let l = NSLock()
-    func take() -> Bool {
-        l.withLock {
-            defer { done = true }
-            return !done
-        }
-    }
-}  // @unchecked: its one flag is behind the lock
-/// The work, or Fault.slow after so many seconds. A task group would wait for work that does not hear a cancel.
-func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
-    let once = Once()
-    return try await withCheckedThrowingContinuation { c in
-        let t = Task {
-            do {
-                let v = try await work()
-                if once.take() { c.resume(returning: v) }
-            } catch { if once.take() { c.resume(throwing: error) } }
-        }
-        Task {
-            try? await Task.sleep(for: .seconds(seconds))
-            if once.take() {
-                t.cancel()
-                c.resume(throwing: Fault.slow)
-            }
-        }
-    }
-}
-
 extension Fault {
+    /// What the next question of the same account would only hear again.
+    var hopeless: Bool {
+        switch self {
+        case .slow, .signedOut, .shut: true
+        case .offline, .refused, .changed, .unwell: false
+        }
+    }
     /// The account or the way to it is broken: that is told on the screen. A lost connection and a single song refused
     /// are not such.
     var grave: Bool {
@@ -223,7 +200,11 @@ actor YouTube: Wire {
     func sound(_ video: String, fresh: Bool = false) async throws -> Sound {
         if !fresh, let s = sounds[video], s.until > .now { return s }
         if !fresh, let a = asking[video] { return try await a.value }
-        let a = Task { try await within(20) { try await self.best(video, fresh: fresh) } }
+        let a = Task {
+            do { return try await within(20) { try await self.best(video, fresh: fresh) } } catch is Late {
+                throw Fault.slow
+            }
+        }
         asking[video] = a
         defer { if asking[video] == a { asking[video] = nil } }
         let s = try await a.value
@@ -278,7 +259,8 @@ actor YouTube: Wire {
     private func own(_ video: String, _ p: Person, telly: Bool, fresh: Bool) async throws -> Sound {
         let solver = try await self.solver(telly ? "player_ias_tcl" : "player_ias", fresh: fresh)
         let ask = Self.asking(video, solver)
-        let j = try await telly
+        let j =
+            try await telly
             ? post("player", ask, client: Self.telly, headers: ["User-Agent": Self.cobalt], who: p, at: Self.www)
             : music("player", ask, who: p)
         guard j["playabilityStatus"]["status"].string == "OK" else {
@@ -289,7 +271,8 @@ actor YouTube: Wire {
         let tag = { (n: Int) in all.first { ($0["itag"].v as? NSNumber)?.intValue == n } }
         guard let f = tag(141) ?? tag(140) else { throw Fault.odd() }
         let num = { (k: String, e: String) in f[k][e].string.flatMap { Int($0) } }
-        guard let url = try await open(f, solver), let head = num("initRange", "end"), let a = num("indexRange", "start"),
+        guard let url = try await open(f, solver), let head = num("initRange", "end"),
+            let a = num("indexRange", "start"),
             let b = num("indexRange", "end")
         else { throw Fault.odd() }
         var r = URLRequest(url: url)

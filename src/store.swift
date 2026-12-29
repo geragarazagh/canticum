@@ -14,7 +14,7 @@ import Observation
         var years: [String: String] = [:]
     }  // years: of albums
     private var kept = Kept()
-    private let file = Library.folder.appending(path: "facts.json")
+    private let file = AppFolder.url.appending(path: "facts.json")
     // asked for while one reading goes on
     private var busy: Task<Void, Never>?, next: (([Track]), @MainActor () -> Void)?
     init() {
@@ -134,13 +134,13 @@ import Observation
     @ObservationIgnored private var run = 0  // a line begun anew does not hear the failures of the one before
     @ObservationIgnored var trouble: ((Fault, Track) -> Void)?
     @ObservationIgnored private var working: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private let list = Library.folder.appending(path: "files.json")
+    @ObservationIgnored private let list = AppFolder.url.appending(path: "files.json")
     private struct Kept: Codable {
         var have: [String: Saved]
         var waiting: [Track]
     }
     static let folder =
-        Library.test.map { $0.appending(path: "Files") } ?? URL.musicDirectory.appending(path: "Canticum")
+        AppFolder.test.map { $0.appending(path: "Files") } ?? URL.musicDirectory.appending(path: "Canticum")
 
     private init() {
         if let k = Disk.read(Kept.self, list) {
@@ -362,7 +362,7 @@ import Observation
     private func drop(_ t: Track) { waiting.removeAll { $0.video == t.video } }
     private func fetch(_ t: Track) async throws -> Saved {
         // for looking at the button in a test machine, where there is no account
-        if Library.test != nil, let s = ProcessInfo.processInfo.environment["CANTICUM_SLOW"].flatMap(Double.init) {
+        if AppFolder.test != nil, let s = ProcessInfo.processInfo.environment["CANTICUM_SLOW"].flatMap(Double.init) {
             try await Task.sleep(for: .seconds(s))
             let n = free(t)
             try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)

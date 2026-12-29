@@ -5,7 +5,7 @@ import Foundation
 
 /// Where the app keeps what it knows; a check gives a folder of its own, so that it never touches the real library.
 enum AppFolder {
-    static let id = "com.geragaraza.canticum", name = "Canticum"
+    static let id = "com.geragaraza.canticum", name = "Canticum", site = "YouTube Music"
     static let test = ProcessInfo.processInfo.environment["CANTICUM_HOME"].map { URL(filePath: $0) }
     static let url: URL = {
         let u = test ?? URL.applicationSupportDirectory.appending(path: name)
@@ -169,124 +169,28 @@ func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async
     }
 }
 
-func clock(_ s: Int) -> String {
-    s >= 3600
-        ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
-}
-
-enum Fault: LocalizedError {
-    case offline, slow
-    case refused(String)
-    case changed(String)
-    case signedOut(Person?)
-    case unwell(Int)
-    /// YouTube's answer has another form than expected; the place in our code tells where to look.
-    static func odd(_ f: String = #fileID, _ l: Int = #line) -> Fault { .changed("\(f):\(l)") }
+extension Fault {
     /// The account or the way to it is broken: that is told on the screen. A lost connection and a single song refused
     /// are not such.
     var grave: Bool {
         switch self {
         case .offline, .refused, .unwell: false
-        default: true
-        }
-    }
-    var mark: String {
-        switch self {
-        case .offline: "offline"
-        case .slow: "slow"
-        case .refused(let r): "refused: \(r)"
-        case .changed(let w): "changed at \(w)"
-        case .signedOut: "signed out"
-        case .unwell(let c): "answered \(c)"
-        }
-    }
-    var errorDescription: String? {
-        switch self {
-        case .offline: "No connection."
-        case .refused(let why): why
-        case .slow: "YouTube Music did not answer in time."
-        case .changed: "YouTube Music has changed, and this version cannot read it."
-        case .signedOut(let p):
-            Person.all.count > 1 && p != nil ? "Google has signed \(p!.name) out." : "Google has signed you out."
-        case .unwell(let c): "YouTube Music answered \(c)."
+        case .slow, .changed, .signedOut, .shut: true
         }
     }
 }
 
-/// A walk through YouTube's JSON: `j["a"]["b"][0].string`; what is missing is simply nil further down.
-struct J: @unchecked Sendable {  // @unchecked: parsed JSON, never changed
-    let v: Any?
-    init(_ v: Any?) { self.v = v }
-    subscript(k: String) -> J { J((v as? [String: Any])?[k]) }
-    subscript(i: Int) -> J {
-        let a = v as? [Any]
-        return J(a.flatMap { $0.indices.contains(i) ? $0[i] : nil })
-    }
-    var string: String? { v as? String }
-    var array: [J] { (v as? [Any] ?? []).map(J.init) }
-    var runs: [J] { self["runs"].array }
-    var text: String { runs.compactMap { $0["text"].string }.joined() }
-    /// Every value under the key, in the order of the page. Lists are walked in order; a renderer sits in one list, so
-    /// that is enough.
-    func all(_ key: String) -> [J] {
-        var out: [J] = []
-        func walk(_ x: Any) {
-            if let d = x as? [String: Any] {
-                if let h = d[key] { out.append(J(h)) }
-                for (k, y) in d where k != key { walk(y) }
-            } else if let a = x as? [Any] {
-                a.forEach(walk)
-            }
-        }
-        if let v { walk(v) }
-        return out
-    }
-}
-
-actor YouTube {
+actor YouTube: Wire {
+    // Under an account YouTube Music answers with 403 too when the session is dead.
+    static let origin = "https://music.youtube.com", out: Set<Int> = [401, 403]
     static let shared = YouTube()
-    private let net: URLSession = {
+    let net: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 10
         c.httpShouldSetCookies = false
         c.httpCookieAcceptPolicy = .never
         return URLSession(configuration: c)
     }()
-
-    /// `change`: a playlist is being changed. Such a request goes again only when it surely never left, or the song
-    /// would stand twice.
-    private func send(_ r: URLRequest, who: Person? = nil, change: Bool = false) async throws -> Data {
-        // The line drops for a moment now and then: one more try before saying so.
-        for last in [false, true] {
-            do {
-                let (d, resp) = try await net.data(for: r)
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                if code == 200 { return d }
-                if let who, code == 401 || code == 403 { throw Fault.signedOut(who) }
-                guard code == 429 || code >= 500 else {
-                    throw Fault.changed("answer \(code) to \(r.url?.lastPathComponent ?? "")")
-                }
-                if last || change { throw Fault.unwell(code) }  // YouTube's own trouble: not a word about the song
-                try await Task.sleep(for: .seconds(1))
-            } catch let e as URLError {
-                if e.code == .cancelled { throw CancellationError() }
-                if last
-                    || (change
-                        && ![.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(
-                            e.code))
-                {
-                    throw Fault.offline
-                }
-                try await Task.sleep(for: .milliseconds(400))
-                // the line cut under the request comes so now and then
-            } catch let e as NSError where e.domain == NSPOSIXErrorDomain { throw Fault.offline }
-        }
-        throw Fault.offline
-    }
-    private func json(_ d: Data) throws -> J {
-        guard let o = try? JSONSerialization.jsonObject(with: d) else { throw Fault.odd() }
-        return J(o)
-    }
 
     // MARK: sound, through an account alone
 
@@ -304,7 +208,7 @@ actor YouTube {
     private var sounds: [String: Sound] = [:]
     // the pointer over a row, then the click: one question to YouTube
     private var asking: [String: Task<Sound, Error>] = [:]
-    private var solvers: [String: Task<Solver, Error>] = [:]  // by the build of the player whose puzzles they answer
+    var solvers: [String: Task<Solver, Error>] = [:], receipts: [Person: Receipt] = [:]
     /// Whose list is being listened to: that account is asked first.
     private var voice: Person?
     func speak(as p: Person?) { voice = p }
@@ -355,19 +259,6 @@ actor YouTube {
         throw why ?? Fault.odd()
     }
 
-    private func puzzle(_ build: String = "player_ias", fresh: Bool) async throws -> Solver {
-        // A new player comes out every few days; an old one still solves for a while.
-        while let t = solvers[build] {
-            if let s = try? await t.value, s.made > .now - (fresh ? 600 : 21600) { return s }
-            if solvers[build] == t { break }  // another one asked meanwhile: its solver is waited for
-        }
-        let t = Task { try await Solver.make(build) { u in try await self.send(URLRequest(url: u)) } }
-        solvers[build] = t
-        do { return try await t.value } catch {
-            solvers[build] = nil
-            throw error
-        }
-    }
     private func own(_ video: String, _ p: Person, fresh: Bool) async throws -> Sound {
         if shut.contains(p) { return try await own(video, p, telly: true, fresh: fresh) }
         // To the site's own client an account without Premium is given addresses whose pieces are refused (403: they
@@ -385,14 +276,11 @@ actor YouTube {
     }
     private enum Refused: Error { case piece }
     private func own(_ video: String, _ p: Person, telly: Bool, fresh: Bool) async throws -> Sound {
-        let solver = try await puzzle(telly ? "player_ias_tcl" : "player_ias", fresh: fresh)
-        let ask: [String: Any] = [
-            "videoId": video, "contentCheckOk": true, "racyCheckOk": true,
-            "playbackContext": [
-                "contentPlaybackContext": ["html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": solver.stamp]
-            ],
-        ]
-        let j = try await telly ? tv("player", ask, p) : music("player", ask, who: p)
+        let solver = try await self.solver(telly ? "player_ias_tcl" : "player_ias", fresh: fresh)
+        let ask = Self.asking(video, solver)
+        let j = try await telly
+            ? post("player", ask, client: Self.telly, headers: ["User-Agent": Self.cobalt], who: p, at: Self.www)
+            : music("player", ask, who: p)
         guard j["playabilityStatus"]["status"].string == "OK" else {
             throw Fault.refused(j["playabilityStatus"]["reason"].string ?? "YouTube does not play this song.")
         }
@@ -400,27 +288,8 @@ actor YouTube {
         let all = j["streamingData"]["adaptiveFormats"].array
         let tag = { (n: Int) in all.first { ($0["itag"].v as? NSNumber)?.intValue == n } }
         guard let f = tag(141) ?? tag(140) else { throw Fault.odd() }
-        var address = f["url"].string
-        var extra: [URLQueryItem] = []
-        if address == nil, let c = f["signatureCipher"].string {
-            var q = URLComponents()
-            q.percentEncodedQuery = c.replacingOccurrences(of: "+", with: "%20")
-            let v = { (k: String) in q.queryItems?.first { $0.name == k }?.value }
-            guard let u = v("url"), let sig = v("s"), let open = await solver.solve("sig", sig) else {
-                throw Fault.odd()
-            }
-            address = u
-            extra = [URLQueryItem(name: v("sp") ?? "signature", value: open)]
-        }
-        guard let address, var u = URLComponents(string: address) else { throw Fault.odd() }
-        var items = u.queryItems ?? []
-        if let i = items.firstIndex(where: { $0.name == "n" }), let n = items[i].value {
-            guard let open = await solver.solve("n", n) else { throw Fault.odd() }
-            items[i].value = open
-        }
-        u.queryItems = items + extra
         let num = { (k: String, e: String) in f[k][e].string.flatMap { Int($0) } }
-        guard let url = u.url, let head = num("initRange", "end"), let a = num("indexRange", "start"),
+        guard let url = try await open(f, solver), let head = num("initRange", "end"), let a = num("indexRange", "start"),
             let b = num("indexRange", "end")
         else { throw Fault.odd() }
         var r = URLRequest(url: url)
@@ -452,12 +321,12 @@ actor YouTube {
     /// Asked ahead (at the start, under the pointer), so that a click has less to wait for. A failure is nobody's news
     /// yet.
     func warm(_ video: String? = nil) async {
-        if let video { _ = try? await sound(video) } else { _ = try? await puzzle(fresh: false) }
+        if let video { _ = try? await sound(video) } else { _ = try? await solver("player_ias") }
     }
     /// After a sign-in or a sign-out: what was got with the old one is forgotten.
     func renew() {
         sounds = [:]
-        jars = [:]
+        receipts = [:]
         rich = []
         shut = []
         plain = [:]
@@ -465,133 +334,33 @@ actor YouTube {
 
     // MARK: asking
 
-    // YouTube answers a change with this token; sent back with the next request it makes sure the change is seen there.
-    // Without it a list read right after a change came as it had been, for many seconds (2026-12-25).
-    private var jars: [Person: (String, until: Date)] = [:]
-
-    static let siteAgent =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15"
-    private static let origin = "https://music.youtube.com"
-    private static func day() -> String {
-        Date.now.formatted(
-            .verbatim(
-                "\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)", timeZone: .gmt,
-                calendar: .init(identifier: .gregorian)))
-    }
     /// The country and the language of what YouTube tells: the Mac's own country, for its Home and what may be played
     /// there.
     private static let land = Locale.current.region.map(\.identifier).flatMap { $0.count == 2 ? $0 : nil } ?? "US"
-    private static func signed(_ p: Person, _ origin: String) throws -> [String: String] {
-        guard let c = Session.read(p) else { throw Fault.signedOut(p) }
-        let now = Int(Date.now.timeIntervalSince1970)
-        let sid = c["__Secure-3PAPISID"]!
-        return [
-            "Cookie": c.map { "\($0)=\($1)" }.joined(separator: "; "), "X-Goog-AuthUser": "0", "Origin": origin,
-            "X-Origin": origin, "Authorization": "SAPISIDHASH \(now)_\(sha1("\(now) \(sid) \(origin)"))",
-        ].merging(p.page) { $1 }
-    }
     private func music(
         _ end: String, _ body: [String: Any], who: Person? = nil, change: Bool = false, hl: String = "en"
     ) async throws -> J {
         #if CHECK
             if who != nil, let j = Stub.answer(end, body) { return j }
         #endif
-        var r = URLRequest(url: URL(string: "\(Self.origin)/youtubei/v1/\(end)?alt=json&prettyPrint=false")!)
-        r.httpMethod = "POST"
-        for (k, v) in [
-            "User-Agent": Self.siteAgent, "Content-Type": "application/json", "Origin": Self.origin,
-            "X-Origin": Self.origin,
-        ] { r.setValue(v, forHTTPHeaderField: k) }
-        if let who { for (k, v) in try Self.signed(who, Self.origin) { r.setValue(v, forHTTPHeaderField: k) } }
         let client: [String: Any] = [
-            "clientName": "WEB_REMIX", "clientVersion": "1.\(Self.day()).01.00", "gl": Self.land, "hl": hl,
+            "clientName": "WEB_REMIX", "clientVersion": "1.\(Self.day).01.00", "gl": Self.land, "hl": hl,
         ]
-        var request: [String: Any] = [:]
-        if let who, let j = jars[who], j.until > .now {
-            request["consistencyTokenJars"] = [["encryptedTokenJarContents": j.0, "expirationSeconds": "600"]]
-        }
-        var b = body
-        b["context"] = ["client": client, "user": [:], "request": request] as [String: Any]
-        r.httpBody = try JSONSerialization.data(withJSONObject: b)
-        let j = try json(await send(r, who: who, change: change))
-        guard let who else { return j }
-        try Self.alive(j, who)
-        let fresh = j["responseContext"]["consistencyTokenJar"]
-        if let t = fresh["encryptedTokenJarContents"].string {
-            jars[who] = (t, .now + (Double(fresh["expirationSeconds"].string ?? "") ?? 600))
-        }
-        return j
+        return try await post(end, body, client: client, who: who, change: change)
     }
-    /// A dead session is answered as a stranger is, with no error; only this mark, there in every answer, tells.
-    private static func alive(_ j: J, _ who: Person) throws {
-        if j["responseContext"]["serviceTrackingParams"].array.flatMap({ $0["params"].array }).contains(where: {
-            $0["key"].string == "logged_in" && $0["value"].string == "0"
-        }) {
-            throw Fault.signedOut(who)
-        }
-    }
-    /// As YouTube's app for televisions, under an account.
-    private func tv(_ end: String, _ body: [String: Any], _ who: Person) async throws -> J {
-        let at = "https://www.youtube.com"
-        let agent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
-        var r = URLRequest(url: URL(string: "\(at)/youtubei/v1/\(end)?prettyPrint=false")!)
-        r.httpMethod = "POST"
-        for (k, v) in try Self.signed(who, at).merging(
-            ["User-Agent": agent, "Content-Type": "application/json"], uniquingKeysWith: { $1 })
-        { r.setValue(v, forHTTPHeaderField: k) }
-        var b = body
-        b["context"] = [
-            "client": ["clientName": "TVHTML5", "clientVersion": "5.20260707", "userAgent": agent, "hl": "en"]
-        ]
-        r.httpBody = try JSONSerialization.data(withJSONObject: b)
-        let j = try json(await send(r, who: who))
-        try Self.alive(j, who)
-        return j
-    }
-
-    /// Who is signed in, as Google shows the account to others.
-    func account(_ who: Person) async throws -> Person.Card {
-        guard let h = try await music("account/account_menu", [:], who: who).all("activeAccountHeaderRenderer").first
-        else { throw Fault.signedOut(who) }
-        let n = h["channelHandle"].text
-        let name = h["accountName"].text
-        return Person.Card(
-            id: who.id, name: name, handle: n.isEmpty ? name : n,
-            face: art(h["accountPhoto"])?.replacing(#/=s[0-9]+/#, with: "=s176"))
-    }
-
-    /// The channels of a Google account: its own and those it runs, each with the number that goes with every request
-    /// (its own has none).
-    func channels(_ who: Person) async throws -> [Person.Card] {
-        try await music(
-            "account/accounts_list",
-            ["requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER", "callCircumstance": "SWITCHING_USERS_FULL"],
-            who: who
-        ).all("accountItemRenderer").filter { $0["isDisabled"].v as? Bool != true }.map { i in
-            let n = i["channelHandle"].text
-            let name = i["accountName"].text
-            return Person.Card(
-                id: "", name: name, handle: n.isEmpty ? name : n,
-                face: art(i["accountPhoto"])?.replacing(#/=s[0-9]+/#, with: "=s176"),
-                page: i.all("pageIdToken").first?["pageId"].string)
-        }
+    func ask(_ end: String, _ body: [String: Any], _ who: Person) async throws -> J {
+        try await music(end, body, who: who)
     }
 
     // MARK: what is known about a song: its release and how often it is played
 
     /// A question to the ordinary YouTube, as a guest.
     private func ordinary(_ end: String, _ body: [String: Any]) throws -> URLRequest {
-        var r = URLRequest(url: URL(string: "https://www.youtube.com/youtubei/v1/\(end)?prettyPrint=false")!)
-        r.httpMethod = "POST"
-        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        r.setValue(Self.siteAgent, forHTTPHeaderField: "User-Agent")
-        var b = body
-        b["context"] = ["client": ["clientName": "WEB", "clientVersion": "2.20261201.00.00", "hl": "en", "gl": "US"]]
-        r.httpBody = try JSONSerialization.data(withJSONObject: b)
-        return r
+        let client = ["clientName": "WEB", "clientVersion": "2.20261201.00.00", "hl": "en", "gl": "US"]
+        return try request(end, body, client: client, at: Self.www)
     }
     private func web(_ end: String, _ body: [String: Any]) async throws -> J {
-        try json(await send(ordinary(end, body)))
+        try J(data: await send(ordinary(end, body)))
     }
     /// The day of release from the description YouTube writes itself, or the year of its ℗ line. No account.
     func release(_ video: String) async throws -> String? {
@@ -876,7 +645,7 @@ actor YouTube {
                 "client": ["clientName": "ANDROID_MUSIC", "clientVersion": "7.21.50", "hl": "en", "gl": Self.land]
             ],
         ])
-        if let j = try? json(await send(r)), let d = j.all("timedLyricsModel").first?["lyricsData"] {
+        if let j = try? J(data: await send(r)), let d = j.all("timedLyricsModel").first?["lyricsData"] {
             let l = d["timedLyricsData"].array.compactMap { x in
                 x["lyricLine"].string.map {
                     Lyrics.Line(
@@ -1074,10 +843,9 @@ actor YouTube {
                 || to.host()?.hasSuffix(".googleapis.com") == true
         else { throw Fault.odd() }
         guard
-            let blob = try await json(
-                ask(to, jpeg, ["X-Goog-Upload-Command": "upload, finalize", "X-Goog-Upload-Offset": "0"]).0)[
-                    "encryptedBlobId"
-                ].string
+            let blob = try await J(
+                data: ask(to, jpeg, ["X-Goog-Upload-Command": "upload, finalize", "X-Goog-Upload-Offset": "0"]).0
+            )["encryptedBlobId"].string
         else { throw Fault.odd() }
         _ = try await edit(
             list,
@@ -1235,10 +1003,4 @@ extension ArtistPage.About {
     static func plain(_ s: String) -> String {
         s.replacing(#/\s*\S{1,20} Wikipedia \(http[^\n]*$/#, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
-}
-
-import CryptoKit
-// nosemgrep (the form of YouTube's own request, nothing is protected by it)
-private func sha1(_ s: String) -> String {
-    Insecure.SHA1.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
 }

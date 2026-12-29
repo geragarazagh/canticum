@@ -335,12 +335,12 @@ struct Rounds: Codable, Sendable {
     private(set) var shuffle = false
     private(set) var again = Again.off
     /// The player's own loudness, beside the Mac's; kept.
-    private(set) var volume = UserDefaults.standard.object(forKey: "volume") as? Float ?? 1
+    private(set) var volume = settings.object(forKey: "volume") as? Float ?? 1
     var muted = false { didSet { level() } }
     func loud(_ v: Float) {
         stay()
         volume = min(1, max(0, v))
-        UserDefaults.standard.set(volume, forKey: "volume")
+        settings.set(volume, forKey: "volume")
         muted = false
     }
     private func level() {

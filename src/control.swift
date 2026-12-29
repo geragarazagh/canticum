@@ -2,8 +2,7 @@ import AppKit
 
 /// The app from a terminal, for people, agents and checks: one line in, one line out, through a port only this Mac
 /// reaches.
-@MainActor final class Control {
-    nonisolated static let name = "com.geragaraza.canticum.control"
+@MainActor enum Control {
     nonisolated static let help = """
         usage: canticum-cli COMMAND      (the app must be open, but for stats and journal)
           stats [PERIOD]            what was listened to, how much, what is skipped: stats --help; journal [PERIOD]: the lines it is counted from
@@ -41,56 +40,26 @@ import AppKit
           --version | --help
         """
     private static var lib: Library { .shared }
-    init() {
-        let port = CFMessagePortCreateLocal(
-            nil, Self.name as CFString,
-            { _, _, d, _ in
-                let w = (d as Data?).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
-                let out = MainActor.assumeIsolated { Journal.by("terminal") { Control.answer(w) } }
-                return Unmanaged.passRetained(Data(out.utf8) as CFData)
-            }, nil, nil)
-        if let port {
-            CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(nil, port, 0), .commonModes)
-        }
-    }
+    /// false: the app is open already, as another copy.
+    static func listen() -> Bool { Port.open { w in Journal.by("terminal") { answer(w) } } }
     nonisolated static func ask(_ w: [String]) -> Never {
         if ["-h", "--help", "help"].contains(w[0]) {
             print(help)
             exit(0)
         }
         if ["stats", "journal"].contains(w[0]) { Stats.run(w) }
-        if w[0] == "--version" {  // Called by its link in ~/.local/bin the program does not know its own bundle.
-            let app = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
-                .deletingLastPathComponent().deletingLastPathComponent()
-            print(app.flatMap(Bundle.init(url:))?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
+        if w[0] == "--version" {
+            print(Port.version)
             exit(0)
         }
-        if w[0] == "update" { Updates.run { send([$0]) } }
+        if w[0] == "update" { Updates.run { Port.send([$0]) } }
         var w = w
         // The app stands in another folder than the terminal.
         if w[0] == "cover", let i = w.firstIndex(of: "="), i + 1 < w.count {
             let p = w[(i + 1)...].joined(separator: " ")
             w = Array(w[...i]) + [URL(filePath: p).standardizedFileURL.path]
         }
-        guard let s = send(w) else {
-            FileHandle.standardError.write(Data("Canticum is not open, or did not answer.\n".utf8))
-            exit(1)
-        }
-        if s.hasPrefix("!") {
-            FileHandle.standardError.write(Data((s.dropFirst() + "\n").utf8))
-            exit(1)
-        }
-        print(s)
-        exit(0)
-    }
-    /// One line to the running app and its answer; nil: it is not open, or silent.
-    nonisolated private static func send(_ w: [String]) -> String? {
-        guard let p = CFMessagePortCreateRemote(nil, name as CFString) else { return nil }
-        var back: Unmanaged<CFData>?
-        let r = CFMessagePortSendRequest(
-            p, 0, ((try? JSONEncoder().encode(w)) ?? Data()) as CFData, 3, 5, CFRunLoopMode.defaultMode.rawValue, &back)
-        guard r == kCFMessagePortSuccess, let d = back?.takeRetainedValue() as Data? else { return nil }
-        return String(decoding: d, as: UTF8.self)
+        Port.run(w)
     }
     private static func answer(_ w: [String]) -> String {
         let p = lib.player

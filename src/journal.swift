@@ -59,7 +59,7 @@ struct Heard: Codable, Sendable {
 
     init() {
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        if let d = try? Data(contentsOf: draft), var h = try? JSONDecoder().decode(Heard.self, from: d) {
+        if var h = Disk.read(Heard.self, draft) {
             h.ended = "crash"
             write(h)
         }
@@ -171,7 +171,7 @@ struct Heard: Codable, Sendable {
     private func save() {
         saved = .now
         now?.until = Self.stamp(.now)
-        if let d = try? JSONEncoder().encode(now) { try? d.write(to: draft, options: .atomic) }
+        Disk.write(now, draft)
     }
     private func write(_ h: Heard) {
         var h = h
@@ -194,17 +194,7 @@ struct Heard: Codable, Sendable {
         guard let d = try? e.encode(v) else { return }
         unwritten.append(d + Data("\n".utf8))
         let u = Self.folder.appending(path: Self.stamp(.now).prefix(7) + ".jsonl")
-        if !FileManager.default.fileExists(atPath: u.path) {
-            FileManager.default.createFile(atPath: u.path, contents: nil)
-        }
-        guard let f = try? FileHandle(forWritingTo: u) else { return }
-        defer { try? f.close() }
-        do {
-            try f.seekToEnd()
-            try f.write(contentsOf: unwritten.reduce(Data(), +))
-            try f.synchronize()
-            unwritten = []
-        } catch {}
+        if Disk.append(unwritten.reduce(Data(), +), u, surely: true) { unwritten = [] }
     }
     nonisolated static func stamp(_ d: Date) -> String {
         d.formatted(

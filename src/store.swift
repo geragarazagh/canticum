@@ -18,7 +18,7 @@ import Observation
     // asked for while one reading goes on
     private var busy: Task<Void, Never>?, next: (([Track]), @MainActor () -> Void)?
     init() {
-        if let d = try? Data(contentsOf: file), let k = try? JSONDecoder().decode(Kept.self, from: d) { kept = k }
+        if let k = Disk.read(Kept.self, file) { kept = k }
     }
 
     func fill(_ l: [Track]) -> [Track] {
@@ -105,7 +105,7 @@ import Observation
             told()
         }
     }
-    private func keep() { if let d = try? JSONEncoder().encode(kept) { try? d.write(to: file, options: .atomic) } }
+    private func keep() { Disk.write(kept, file) }
 }
 
 /// The songs as files in Music, Canticum: AAC as YouTube gives it, not encoded again, with title, artist, album, year
@@ -143,7 +143,7 @@ import Observation
         Library.test.map { $0.appending(path: "Files") } ?? URL.musicDirectory.appending(path: "Canticum")
 
     private init() {
-        if let d = try? Data(contentsOf: list), let k = try? JSONDecoder().decode(Kept.self, from: d) {
+        if let k = Disk.read(Kept.self, list) {
             have = k.have
             waiting = k.waiting
         }
@@ -161,11 +161,7 @@ import Observation
             keep()
         }
     }
-    private func keep() {
-        if let d = try? JSONEncoder().encode(Kept(have: have, waiting: waiting)) {
-            try? d.write(to: list, options: .atomic)
-        }
-    }
+    private func keep() { Disk.write(Kept(have: have, waiting: waiting), list) }
 
     func file(_ video: String) -> (url: URL, saved: Saved)? {
         guard let s = have[video] else { return nil }

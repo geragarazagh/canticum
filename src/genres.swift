@@ -8,8 +8,8 @@ import Foundation
     /// Names of songs and artists go out to Apple and MusicBrainz for it, so it is done only for who asks:
     /// `canticum-cli genres on`.
     static var on: Bool {
-        get { UserDefaults.standard.bool(forKey: "genres") }
-        set { UserDefaults.standard.set(newValue, forKey: "genres") }
+        get { settings.bool(forKey: "genres") }
+        set { settings.set(newValue, forKey: "genres") }
     }
     static let shared = Genres()
     struct Song: Codable, Sendable {
@@ -27,7 +27,7 @@ import Foundation
     }  // by video; by the artist's name
     nonisolated static let file = Library.folder.appending(path: "genres.json")
     nonisolated static func load() -> Kept {
-        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) } ?? Kept()
+        Disk.read(Kept.self, file) ?? Kept()
     }
     private var kept = load(), songs: [Track] = [], artists: [String] = [], running: Task<Void, Never>?
 
@@ -51,7 +51,7 @@ import Foundation
             running = nil
         }
     }
-    private func keep() { if let d = try? JSONEncoder().encode(kept) { try? d.write(to: Self.file, options: .atomic) } }
+    private func keep() { Disk.write(kept, Self.file) }
 
     // Both ask for a pause between questions: Apple about 20 a minute, MusicBrainz one a second, and half the time it
     // is «currently busy» for everybody (measured 2026-12-26). A refusal or a cut line ends the round; the next launch

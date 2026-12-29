@@ -83,13 +83,13 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     private(set) var signed = Set(Person.all.filter { Session.read($0) != nil })
     private(set) var active: Person? {
         didSet {
-            UserDefaults.standard.set(active?.id, forKey: "active")
+            settings.set(active?.id, forKey: "active")
             if active != oldValue { index() }
         }
     }  // whose name everything is done in: whose list was opened last
     private(set) var has: [Person: Has] = [:]
-    var hidden = Set(UserDefaults.standard.stringArray(forKey: "hidden") ?? []) {
-        didSet { UserDefaults.standard.set(hidden.sorted(), forKey: "hidden") }
+    var hidden = Set(settings.stringArray(forKey: "hidden") ?? []) {
+        didSet { settings.set(hidden.sorted(), forKey: "hidden") }
     }  // rows taken out of the sidebar
     var leaving: Person?  // asked whether to sign it out
     private(set) var fault: String?  // why the playlists could not be brought up to date
@@ -164,11 +164,11 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         case newest = "Newest"
         case oldest = "Oldest"
     }
-    var shelved = UserDefaults.standard.string(forKey: "albums").flatMap(Shelved.init) ?? .title {
-        didSet { UserDefaults.standard.set(shelved.rawValue, forKey: "albums") }
+    var shelved = settings.string(forKey: "albums").flatMap(Shelved.init) ?? .title {
+        didSet { settings.set(shelved.rawValue, forKey: "albums") }
     }
-    var side: Side? = UserDefaults.standard.string(forKey: "side").flatMap(Side.init) {
-        didSet { UserDefaults.standard.set(side?.rawValue, forKey: "side") }
+    var side: Side? = settings.string(forKey: "side").flatMap(Side.init) {
+        didSet { settings.set(side?.rawValue, forKey: "side") }
     }  // what stands beside the list: the queue or the words
     var reach = Reach.all {
         didSet {
@@ -212,13 +212,12 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         player = p
         nav = Nav(.nowhere)
         nav.lib = self
-        let s =
-            (try? Data(contentsOf: stateFile)).flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
+        let s = Disk.read(State.self, stateFile) ?? State()
         sorts = s.sorts
         order = s.order
         added = s.added
         // The last known playlists are there at once; the fresh ones come in behind them.
-        if let d = try? Data(contentsOf: file), let l = try? JSONDecoder().decode([Playlist].self, from: d) {
+        if let l = Disk.read([Playlist].self, file) {
             sure = l.map {
                 var p = $0
                 p.who = p.who ?? Person.all.first
@@ -227,11 +226,11 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
             playlists = dressed(sure)
             index()
         }
-        if let d = try? Data(contentsOf: hasFile), let h = try? JSONDecoder().decode([String: Has].self, from: d) {
+        if let h = Disk.read([String: Has].self, hasFile) {
             has = Dictionary(uniqueKeysWithValues: h.map { (Person($0.key), $0.value) })
         }
         active =
-            UserDefaults.standard.string(forKey: "active").flatMap { i in Person.all.first { $0.id == i } }
+            settings.string(forKey: "active").flatMap { i in Person.all.first { $0.id == i } }
             ?? Person.all.first
         index()
         nav.begin(fresh)
@@ -289,7 +288,7 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
                 s.songs = Array(player.laidOut.prefix(500))
             }
         }
-        if let d = try? JSONEncoder().encode(s) { try? d.write(to: stateFile, options: .atomic) }
+        Disk.write(s, stateFile)
     }
 
     // MARK: reading
@@ -493,15 +492,13 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
         }
     }
     private func keepHas() {
-        if let d = try? JSONEncoder().encode(Dictionary(uniqueKeysWithValues: has.map { ($0.key.id, $0.value) })) {
-            try? d.write(to: hasFile, options: .atomic)
-        }
+        Disk.write(Dictionary(uniqueKeysWithValues: has.map { ($0.key.id, $0.value) }), hasFile)
     }
     /// Liked Music by its songs alone: the number of a place there is YouTube's own business.
     private func places(_ l: [Playlist]) -> [[String]] {
         l.sorted { $0.id < $1.id }.map { p in [p.id] + p.tracks.map { p.isLiked ? $0.video : $0.id } }
     }
-    private func keep() { if let d = try? JSONEncoder().encode(sure) { try? d.write(to: file, options: .atomic) } }
+    private func keep() { Disk.write(sure, file) }
     /// In one's own order, a new one at the end, and with what is known of each song.
     private func dressed(_ l: [Playlist]) -> [Playlist] {
         let at = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
@@ -752,7 +749,6 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     }
     /// What the search fields are named by; what a new tab begins with; what stands in a tab's own field: the words of
     /// a search.
-    static let site = "YouTube Music"
     var person: String? {
         get { nil }
         set {}
@@ -1056,9 +1052,7 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     /// The page of an album or a playlist of others whose songs are on the disk is kept beside them.
     private static let pages = folder.appending(path: "Pages")
     private static func shelved(_ d: Disc) -> DiscPage? {
-        (try? Data(contentsOf: pages.appending(path: d.id + ".json"))).flatMap {
-            try? JSONDecoder().decode(DiscPage.self, from: $0)
-        }
+        Disk.read(DiscPage.self, pages.appending(path: d.id + ".json"))
     }
     /// The albums that lie on the disk, saved to the library or not: the search in it finds them.
     private func laidBy() -> [Disc] {
@@ -1071,16 +1065,15 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
     private var laidPages: [DiscPage] {
         if let paged { return paged }
         let l = ((try? FileManager.default.contentsOfDirectory(at: Self.pages, includingPropertiesForKeys: nil)) ?? [])
-            .compactMap { u in (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(DiscPage.self, from: $0) }
-            }
+            .filter { $0.pathExtension == "json" && !$0.lastPathComponent.contains(".damaged.") }
+            .compactMap { Disk.read(DiscPage.self, $0) }
         paged = l
         return l
     }
     @ObservationIgnored private var paged: [DiscPage]?
     private func put(_ p: DiscPage, _ d: Disc) {
         paged = nil
-        try? FileManager.default.createDirectory(at: Self.pages, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(p).write(to: Self.pages.appending(path: d.id + ".json"), options: .atomic)
+        Disk.write(p, Self.pages.appending(path: d.id + ".json"))
     }
     private func shelve(_ d: Disc, _ s: Sleeve) {
         guard let p = s.page, keeps(p.disc) || p.songs.contains(where: { Shelf.shared.have[$0.video] != nil }) else {
@@ -1260,8 +1253,8 @@ struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], re
 
     /// A song added to a playlist is saved to the library too: `canticum-cli save-added on`.
     static var saves: Bool {
-        get { UserDefaults.standard.bool(forKey: "saves") }
-        set { UserDefaults.standard.set(newValue, forKey: "saves") }
+        get { settings.bool(forKey: "saves") }
+        set { settings.set(newValue, forKey: "saves") }
     }
     private func log(_ what: String, _ t: Track, _ p: Playlist?) {
         player.journal.note(

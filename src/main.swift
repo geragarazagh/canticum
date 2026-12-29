@@ -7,6 +7,9 @@ if let w = words.first, !w.hasPrefix("-NS"), !w.hasPrefix("-Apple") { Control.as
 // By its link and with no words, from a terminal: the commands, not a second copy of the app at work on the same files.
 if words.isEmpty, isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 { Control.ask(["help"]) }
 
+// The lists, the downloads and the sign-ins are written by one copy at a time.
+if !Control.listen() { Port.leaveToTheOther() }
+
 let app = NSApplication.shared
 let delegate = Delegate()
 app.delegate = delegate
@@ -78,7 +81,6 @@ struct Root: View {
 @MainActor final class Delegate: Shell, NSMenuDelegate {
     private var lib: Library { .shared }
     private var player: Player { lib.player }
-    private var control: Control?
     override var name: String { "Canticum" }
     override var least: NSSize { NSSize(width: 900, height: 420) }
     override var share: (CGFloat, CGFloat) { (0.6, 0.7) }
@@ -94,7 +96,6 @@ struct Root: View {
     }
     func applicationDidFinishLaunching(_: Notification) { open() }
     override func began() {
-        control = Control()
         player.journal.note("open")
         player.journal.begun = { Genres.shared.want([$0]) }
         Task { await YouTube.shared.warm() }

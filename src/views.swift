@@ -880,7 +880,7 @@ struct Main: View {
     @FocusState private var searching: Bool
     @State private var ticked: String?  // the playlist just saved whole
     /// Only a press of its button shows or hides it; kept for the next launch.
-    @State private var sidebar = UserDefaults.standard.object(forKey: "sidebar") as? Bool ?? true
+    @State private var sidebar = settings.object(forKey: "sidebar") as? Bool ?? true
     @State private var room: CGFloat = 900
     private var listed: Playlist? { if case .playlist(let id) = lib.screen { lib.playlist(id) } else { nil } }
     var body: some View {
@@ -891,7 +891,7 @@ struct Main: View {
                 set: {
                     if !lib.people.isEmpty {
                         sidebar = $0 != .detailOnly
-                        UserDefaults.standard.set(sidebar, forKey: "sidebar")
+                        settings.set(sidebar, forKey: "sidebar")
                     }
                 })
         ) {
@@ -978,7 +978,7 @@ struct Main: View {
             .onChange(of: lib.naming) {
                 if lib.naming != nil, !sidebar {
                     sidebar = true
-                    UserDefaults.standard.set(true, forKey: "sidebar")
+                    settings.set(true, forKey: "sidebar")
                 }
             }
             .navigationTitle(name).navigationSubtitle(lib.screen == .downloads ? Shelf.shared.weight : "")
@@ -1008,9 +1008,9 @@ struct Main: View {
                     if !Task.isCancelled { ticked = nil }
                 }
             }
-            .searchable(text: $lib.query, placement: .toolbar, prompt: Text(Library.site)).searchFocused($searching)
+            .searchable(text: $lib.query, placement: .toolbar, prompt: Text(AppFolder.site)).searchFocused($searching)
             .searchScopes($lib.reach, activation: .onSearchPresentation) {
-                Text(Library.site).tag(Reach.all)
+                Text(AppFolder.site).tag(Reach.all)
                 if !lib.people.isEmpty { Text("Library").tag(Reach.library) }
                 if let p = lib.place { Text(p).tag(Reach.here) }
             }

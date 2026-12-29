@@ -85,7 +85,7 @@ extension Library {
         }
         guard sung.video != t.video else { return }
         let file = Self.words.appending(path: t.video + ".json")
-        let kept = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Lyrics.self, from: $0) }
+        let kept = Disk.read(Lyrics.self, file)
         sung.video = t.video
         sung.lyrics = kept
         sung.known = kept != nil
@@ -105,10 +105,7 @@ extension Library {
             guard kept == nil else { return }
             do {
                 let l = if let k = a.words { try await YouTube.shared.lyrics(k) } else { nil as Lyrics? }
-                if let l {
-                    try? FileManager.default.createDirectory(at: Self.words, withIntermediateDirectories: true)
-                    try? JSONEncoder().encode(l).write(to: file, options: .atomic)
-                }
+                if let l { Disk.write(l, file) }
                 if sung.video == t.video {
                     sung.lyrics = l
                     sung.known = true

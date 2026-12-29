@@ -81,6 +81,7 @@ import Observation
     @ObservationIgnored var whole2 = Date.distantPast  // when the long lists were last read to their end
     var feeds: [Person: Front] = [:]
     var sleeves: [Disc: Sleeve] = [:]
+    var unders: [String: Under] = [:]
     /// Likes and dislikes known of songs, by account and song; what Liked Music holds is known without it.
     var ratings: [String: Liking] = [:]
     let sung = Sung()
@@ -180,6 +181,7 @@ import Observation
             case .playlist(let id): .init(kind: "playlist", id: id, title: self?.playlist(id)?.title)
             case .artist(let a): .init(kind: "artist", id: a, title: self?.sheets[a]?.page?.artist.name)
             case .search(let q): .init(kind: "search", id: nil, title: q)
+            case .offered(let id): .init(kind: "suggestions", id: id, title: self?.playlist(id)?.title)
             case .disc(let id):
                 .init(
                     kind: id.hasPrefix("MPRE") ? "album" : "playlist", id: id,

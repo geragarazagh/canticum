@@ -28,6 +28,8 @@ import AppKit
           sleep off|song|SECONDS    the sleep timer: when this song ends, or after so long; mini [away]: the small player and back; away: no window at all
           show PLAYLIST | search WORDS | artist NAME | full PLAYLIST | full song | full off
           songs                     the list on the screen: number, id, title, artist, released, plays, time
+          suggestions               what is offered under the shown playlist: songs by number, then playlists like it;
+                                    suggestions play NUMBER | suggestions add NUMBER | suggestions other
           add NUMBER PLAYLIST | remove NUMBER | undo | redo
           new TITLE | rename PLAYLIST = TITLE | delete PLAYLIST       one's playlists at YouTube; a deleted one does not come back
           tabs | tab NUMBER | shut NUMBER | aside PLAYLIST | back | forward
@@ -248,6 +250,32 @@ import AppKit
             return lib.shown.enumerated().map {
                 "\($0 + 1)\t\($1.id)\t\($1.title)\t\($1.artist)\t\($1.released ?? "")\t\($1.plays ?? 0)\t\($1.time)"
             }.joined(separator: "\n")
+        case "suggestions":
+            let id: String
+            switch lib.screen {
+            case .playlist(let p): id = p
+            case .disc(let d) where !d.isAlbum: id = d.id
+            default: return "!no playlist is shown"
+            }
+            let l = lib.offered(id)
+            switch w.dropFirst().first {
+            case nil:
+                return
+                    (l.enumerated().map {
+                        "\($0 + 1)\t\($1.video)\t\($1.title)\t\($1.artist)\t\($1.released ?? "")\t\($1.plays ?? 0)\t\($1.time)"
+                    } + lib.under(id).lists.map { "\($0.id)\t\($0.title)\t\($0.sub)" }).joined(separator: "\n")
+            case "other": lib.suggestOthers(id)
+            case let act? where ["play", "add"].contains(act):
+                guard w.count == 3, let n = Int(w[2]), l.indices.contains(n - 1) else {
+                    return "!suggestions \(act) NUMBER: \(l.count) are offered"
+                }
+                if act == "play" {
+                    p.play(l[n - 1], from: [l[n - 1]], .offered(id))
+                } else {
+                    lib.add([l[n - 1]], to: id)
+                }
+            default: return "!suggestions [play NUMBER | add NUMBER | other]"
+            }
         case "add":
             guard w.count > 2, let n = Int(w[1]), lib.shown.indices.contains(n - 1),
                 let l = list(w.dropFirst(2).joined(separator: " "))

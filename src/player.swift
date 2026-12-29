@@ -12,7 +12,14 @@ enum Source: Codable, Hashable {
     case disc(String)
     case row(String)
     case files
-    var isSearch: Bool { if case .search = self { true } else { false } }
+    case offered(String)  // under the playlist of that id
+    /// One song tried out: it plays beside the list that is on, and that goes on after it.
+    var isAlone: Bool {
+        switch self {
+        case .search, .offered: true
+        default: false
+        }
+    }
 }
 /// What comes when a song or its list has ended.
 enum Again: String, CaseIterable { case off, all, one }
@@ -515,8 +522,8 @@ struct Rounds: Codable, Sendable {
         var songs = songs
         closeStretch(at: place.seconds)
         tellHeard()  // while it is still known whose list it was
-        if from.isSearch {
-            if current != nil, let source, !source.isSearch {
+        if from.isAlone {
+            if current != nil, let source, !source.isAlone {
                 aside = true
                 found = from
                 way = 0
@@ -538,7 +545,7 @@ struct Rounds: Codable, Sendable {
     }
     func play(all songs: [Track], _ from: Source, shuffled: Bool) {
         // of what was found the first is the likeliest one
-        let l = shuffled && !from.isSearch ? rounds.order(songs, Self.round(from), without: pale) : songs
+        let l = shuffled && !from.isAlone ? rounds.order(songs, Self.round(from), without: pale) : songs
         guard let t = (shuffled ? l.first(where: fine) : nil) ?? l.first else { return }
         shuffle = shuffled
         play(t, from: songs, from, began: "list")

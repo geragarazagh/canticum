@@ -37,6 +37,7 @@ extension Library {
             quiet("")
             remember()
             learn()
+            if let p = playlist(id) { suggest(p) }
         case .artist(let a):
             player.journal.note("artist", ["artist": a.name, "id": a.id])
             quiet("")
@@ -65,6 +66,9 @@ extension Library {
         finds = finds.filter { on.contains($0.key) }
         sleeves = sleeves.filter { d, _ in on.contains(.disc(d)) || player.source == .disc(d.id) }
         marks = marks.filter { on.contains($0.key) }
+        unders = unders.filter { k, _ in
+            on.contains(.playlist(k)) || kept.contains(k) || on.contains(.disc(Disc(id: k, title: "")))
+        }
     }
     func selected(_ t: Leaf, first: Bool) { shown(t.screen) }
     func closed(_ t: Leaf) {}
@@ -248,6 +252,7 @@ extension Library {
             whole == nil && !picked.isEmpty
         } else if case .playlist(let id) = screen {
             whole == nil && !picked.isEmpty && playlist(id)?.takes == true
+                && !picked.isSubset(of: under(id).songs.map(\.id))
         } else {
             false
         }
@@ -276,6 +281,8 @@ extension Library {
             player.toggle()
         } else if let source, let t = shown.first(where: { picked.contains($0.id) }) {
             player.play(t, from: shown, source)
+        } else if case .playlist(let id) = screen, let t = offered(id).first(where: { picked.contains($0.id) }) {
+            player.play(t, from: [t], .offered(id))
         } else if let source {
             player.play(all: shown, source, shuffled: player.shuffle)
         }

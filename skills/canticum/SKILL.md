@@ -35,6 +35,8 @@ canticum-cli status               # what plays, as JSON
 canticum-cli search WORDS         # YouTube Music
 canticum-cli songs                # what is on the screen: number, id, title, artist, released, plays, time
 canticum-cli add NUMBER PLAYLIST
+canticum-cli show PLAYLIST        # opens it; then:
+canticum-cli suggestions          # songs YouTube Music offers under it, and playlists like it; suggestions play N | add N | other
 canticum-cli undo                 # the last change, whatever it was
 ```
 

@@ -13,6 +13,7 @@ extension Library {
             case .search(let q), .library(let q): ask(q)
             case .disc(let d): load(d)
             case .home(let p): front(p, anew: true)
+            case .playlist(let id): if let p = playlist(id) { suggest(p, anew: true) }
             default: break
             }
         }
@@ -94,6 +95,7 @@ extension Library {
             tidy()
             remember()
             learn()
+            if case .playlist(let id) = screen, let p = playlist(id), !p.tracks.isEmpty { suggest(p) }
             if let e = why {
                 if fault != e.localizedDescription || asked {
                     fault = e.localizedDescription
@@ -239,9 +241,12 @@ extension Library {
     }
     func learn() {
         // Of what is on the screen: a library of thousands is not asked about in one go.
-        guard case .playlist(let id) = screen, let l = playlist(id), !l.tracks.isEmpty else { return }
+        guard case .playlist(let id) = screen, let l = playlist(id), case let more = under(id).songs,
+            !l.tracks.isEmpty || !more.isEmpty
+        else { return }
         Genres.shared.want(l.tracks)
-        facts.read(l.tracks) { [self] in
+        facts.read(l.tracks + more) { [self] in
+            filled(id)
             if let i = playlists.firstIndex(where: { $0.id == id }), case let t = facts.fill(playlists[i].tracks),
                 t != playlists[i].tracks
             {

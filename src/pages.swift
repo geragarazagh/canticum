@@ -238,7 +238,7 @@ struct DiscView: View {
     var body: some View {
         Scrolled(
             songs: lib.sifted(lib.songs(disc)), all: lib.songs(disc), source: .disc(disc.id),
-            kind: .disc(album: disc.isAlbum)
+            kind: .disc(album: disc.isAlbum), under: lib.sift.isEmpty ? disc.id : nil
         ) { head }.onGeometryChange(for: CGFloat.self) {
             $0.size.width
         } action: {
@@ -334,11 +334,16 @@ private struct SaveTool: View {
 struct Scrolled<H: View>: View {
     private var lib: Library { .shared }
     var songs: [Track], all: [Track], source: Source, kind: SongTable.Kind
+    var under: String?  // the playlist whose like stand under the songs
     @ViewBuilder var top: H
     @State private var place = ScrollPosition()
     @State private var seen = CGRect.zero
     @State private var head: CGFloat = 0
-    init(songs: [Track], all: [Track], source: Source, kind: SongTable.Kind, @ViewBuilder top: () -> H) {
+    init(
+        songs: [Track], all: [Track], source: Source, kind: SongTable.Kind, under: String? = nil,
+        @ViewBuilder top: () -> H
+    ) {
+        self.under = under
         self.songs = songs
         self.all = all
         self.source = source
@@ -358,6 +363,7 @@ struct Scrolled<H: View>: View {
                         .scrollEdgeEffectHidden(true, for: .top).frame(
                             height: SongTable.heading + CGFloat(songs.count) * SongTable.row)
                 }
+                if let under, !lib.under(under).lists.isEmpty { Alike(id: under, edge: 20).padding(.vertical, z(24)) }
             }
         }
         .scrollPosition($place)

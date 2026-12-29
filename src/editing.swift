@@ -106,6 +106,8 @@ extension Library {
         }
         undo.registerUndo(withTarget: self) { me in me.remove(Set(new.map(me.now)), from: id) }
         undo.setActionName("Add to \(p.title)")
+        // The last of the songs offered is taken: others come by themselves, as on YouTube Music's own page.
+        if !under(id).songs.isEmpty, offered(id).isEmpty { suggestOthers(id) }
     }
     func remove(_ ids: Set<String>, from id: String) {
         guard let p = playlist(id) else { return }

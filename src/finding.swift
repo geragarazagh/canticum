@@ -254,6 +254,7 @@ extension Library {
         s.fault = nil
         s.short = nil
         s.opened = false
+        if !d.isAlbum { suggest(d.id, who: nil, anew: true) }
         s.work?.cancel()
         s.work = Task {
             do {

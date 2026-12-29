@@ -254,7 +254,7 @@ struct SongTable: View {
         return c.id == t.id || (c.video == t.video && lib.player.source != source)
     }
     var on = true  // the playlist's table lies hidden under a search: the selection is then not its own
-    @State private var under: String?
+    @State private var beneath: String?  // the row the pointer is in
     // the table is made once this is known: it keeps the widths its columns are born with
     @State private var wide: CGFloat = 0
     /// What the words share after the figures have theirs; `part` of it.
@@ -281,6 +281,19 @@ struct SongTable: View {
     }
     private var playlist: String? { if case .playlist(let id) = kind { id } else { nil } }
     private var album: Bool { if case .disc(true) = kind { true } else { false } }
+    /// What YouTube Music offers under a playlist, while the list stands there whole.
+    private var under: String? { playlist.flatMap { all == nil || all?.count == songs.count ? $0 : nil } }
+    private var offered: [Track] { under.map { lib.offered($0) } ?? [] }
+    /// It is offered and does not stand in the playlist: every song read from one names it.
+    private func isOffered(_ t: Track) -> Bool { playlist != nil && t.list == nil }
+    /// One offered is tried out alone; any other brings the list with it.
+    private func play(_ t: Track) {
+        if let id = playlist, isOffered(t) {
+            lib.player.play(t, from: [t], .offered(id))
+        } else {
+            lib.player.play(t, from: line, source)
+        }
+    }
     /// Songs are put in another order by the mouse while the list stands in its own order and whole.
     private var loose: String? {
         playlist.flatMap { id in
@@ -389,14 +402,19 @@ struct SongTable: View {
                 if ids.isEmpty {
                     Renew()
                 } else {
-                    SongMenu(
-                        songs: songs.filter { ids.contains($0.id) }, list: line, source: source, inPlaylist: playlist)
+                    let own = songs.filter { ids.contains($0.id) }
+                    let new = offered.filter { ids.contains($0.id) }
+                    if own.isEmpty, let playlist {
+                        SongMenu(songs: new, list: new, source: .offered(playlist), inPlaylist: nil)
+                    } else {
+                        SongMenu(songs: own + new, list: line, source: source, inPlaylist: playlist)
+                    }
                 }
             } primaryAction: { ids in
-                if let t = songs.first(where: { ids.contains($0.id) }),
+                if let t = (songs + offered).first(where: { ids.contains($0.id) }),
                     lib.player.current?.id != t.id || !lib.player.playing
                 {
-                    lib.player.play(t, from: line, source)
+                    play(t)
                 }
             }
             .onDeleteCommand { if on { lib.removePicked() } }
@@ -415,6 +433,26 @@ struct SongTable: View {
         }
     }
     @TableRowBuilder<Track> private var rows: some TableRowContent<Track> {
+        own
+        if let id = under {
+            let l = offered
+            if !l.isEmpty {
+                Section {
+                    ForEach(l) { t in TableRow(t).draggable(Drawn(song: t)) }
+                } header: {
+                    OfferedHead(id: id)
+                }
+            }
+            if !lib.under(id).lists.isEmpty {
+                Section {
+                    ForEach([Track]()) { TableRow($0) }  // the header alone: a section does not build without rows
+                } header: {
+                    Alike(id: id).padding(.top, z(24)).padding(.bottom, z(12))
+                }
+            }
+        }
+    }
+    @TableRowBuilder<Track> private var own: some TableRowContent<Track> {
         if let id = loose {
             ForEach(songs) { t in TableRow(t).draggable(Drawn(song: t)) }
                 .dropDestination(for: Drawn.self) { i, d in
@@ -438,22 +476,22 @@ struct SongTable: View {
         v().font(.system(size: z(13))).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(.rect).onHover {
                 if $0 {
-                    under = t.id
+                    beneath = t.id
                     spot = c
-                } else if under == t.id, spot == c {
-                    under = nil
+                } else if beneath == t.id, spot == c {
+                    beneath = nil
                 }
             }
     }
     private func title(_ t: Track) -> some View {
         let p = lib.player
         let now = plays(t)
-        let over = under == t.id
+        let over = beneath == t.id
         return cell(t, .title) {
             HStack(spacing: 10) {
                 Button {
                     // The same song in another list: a press begins this one.
-                    p.current?.id == t.id ? p.press() : p.play(t, from: line, source)
+                    p.current?.id == t.id ? p.press() : play(t)
                 } label: {
                     // On an album every cover would be the same: its number stands there, and turns into the sign under
                     // the pointer.
@@ -497,7 +535,16 @@ struct SongTable: View {
                 }
                 Spacer(minLength: 0)
                 // Each has a place of its own, so that the signs stand one under another.
-                if !tiny {
+                if let playlist, isOffered(t) {
+                    let name = "Add to \(lib.title(.playlist(playlist)))"
+                    Button {
+                        lib.add([t], to: playlist)
+                    } label: {
+                        Image(systemName: "plus").font(.system(size: z(13), weight: .medium)).foregroundStyle(
+                            .secondary
+                        ).frame(width: z(14) * 2 + 4, height: z(24)).contentShape(.rect)
+                    }.buttonStyle(.plain).hand().help(name).accessibilityLabel(name)
+                } else if !tiny {
                     HStack(spacing: 4) {
                         if !narrow || lib.likes(t), playlist.map({ lib.playlist($0)?.isLiked != true }) ?? true {
                             Image(systemName: "hand.thumbsup.fill").opacity(lib.likes(t) ? 1 : 0).accessibilityLabel(
@@ -528,6 +575,38 @@ struct SongTable: View {
     }
     private func figure(_ t: Track, _ c: Column, _ s: String) -> some View {
         cell(t, c) { Text(s).monospacedDigit().foregroundStyle(.secondary).lineLimit(1) }
+    }
+}
+/// Over the songs offered under a playlist; others in their place by a press.
+private struct OfferedHead: View {
+    private var lib: Library { .shared }
+    var id: String
+    var body: some View {
+        HStack(spacing: z(4)) {
+            Text("Suggestions").font(.system(size: z(20), weight: .bold)).foregroundStyle(.primary)
+            Tool(name: "Other Suggestions", icon: "arrow.clockwise", busy: lib.under(id).loading) {
+                lib.suggestOthers(id)
+            }
+            Spacer(minLength: 0)
+        }.padding(.top, z(24)).padding(.bottom, z(4))
+    }
+}
+/// Playlists like this one, in a line, as a row of Home.
+struct Alike: View {
+    private var lib: Library { .shared }
+    var id: String, edge: CGFloat = 0
+    var body: some View {
+        VStack(alignment: .leading, spacing: z(10)) {
+            Text("Related Playlists").font(.system(size: z(20), weight: .bold)).foregroundStyle(.primary).padding(
+                .horizontal, edge)
+            ScrollView(.horizontal) {
+                // Not a lazy one: in a row of a table, whatever reads a window by Accessibility took over a minute to
+                // go through it (2026-12-29; so 10 s). There are ten of them.
+                HStack(alignment: .top, spacing: z(20)) {
+                    ForEach(lib.under(id).lists) { TileView(tile: .disc($0), side: Covers.side) }
+                }.padding(.horizontal, edge)
+            }.fixedSize(horizontal: false, vertical: true)
+        }.foregroundStyle(.primary)
     }
 }
 private struct Names: View {
@@ -1134,7 +1213,7 @@ struct Main: View {
                 Wait()
             }
         case .playlist:
-            if let p = listed, p.tracks.isEmpty {
+            if let p = listed, p.tracks.isEmpty, lib.offered(p.id).isEmpty, lib.under(p.id).lists.isEmpty {
                 if let who = p.who, lib.filling.contains(who) {
                     if let why = lib.fault { Broken(why: why) { lib.refresh(asked: true) } } else { Wait() }
                 } else {

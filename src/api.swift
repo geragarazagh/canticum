@@ -530,6 +530,33 @@ actor YouTube: Wire {
         return p
     }
 
+    // MARK: under a playlist
+
+    /// What stands under a playlist: first the songs offered, under one's own alone, then, by the key `next`,
+    /// playlists like it. `again`: the key to other songs.
+    struct Offer: Sendable { var songs: [Track] = [], again: String?, lists: [Disc] = [], next: String? }
+    func under(_ list: String, who: Person?) async throws -> Offer {
+        let id = list.hasPrefix("VL") ? list : "VL" + Playlist.real(list)
+        let j = try await music("browse", ["browseId": id], who: who)
+        guard let n = j.all("sectionListRenderer").compactMap(Self.next).first else { return Offer() }
+        return try await under(more: n, who: who)
+    }
+    func under(more key: String, who: Person?) async throws -> Offer {
+        let j = try await music("browse", ["continuation": key], who: who)
+        // The first time it is a shelf of the page, after «Refresh» the shelf alone.
+        let shelf = j.all("musicShelfRenderer").first ?? j.all("musicShelfContinuation").first
+        return Offer(
+            songs: shelf?["contents"].array.compactMap { track($0["musicResponsiveListItemRenderer"]) } ?? [],
+            again: shelf?["continuations"][0]["reloadContinuationData"]["continuation"].string,
+            lists: j.all("musicCarouselShelfRenderer").flatMap { $0["contents"].array }.compactMap {
+                if case .disc(let d)? = tile($0) { d } else { nil }
+            },
+            next: j.all("sectionListContinuation").compactMap(Self.next).first)
+    }
+    private static func next(_ s: J) -> String? {
+        s["continuations"][0]["nextContinuationData"]["continuation"].string
+    }
+
     // MARK: Home
 
     /// The rows of Home and the key to the next ones.

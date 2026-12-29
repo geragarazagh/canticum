@@ -47,7 +47,7 @@ extension Library {
     }
     func suggest(_ p: Playlist, anew: Bool = false) {
         // YouTube Music has nothing under Liked Music (asked 2026-12-29).
-        guard !p.isLiked, !isNew(p), let who = p.who, signed.contains(who) else { return }
+        guard !p.isLiked, !p.isUploads, !isNew(p), let who = p.who, signed.contains(who) else { return }
         suggest(p.id, who: who, anew: anew)
     }
     /// Other songs in place of those offered.

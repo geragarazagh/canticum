@@ -165,7 +165,9 @@ extension Library {
                 let r =
                     if near {
                         if let active { try await YouTube.shared.search(q, in: active) } else { YouTube.Found() }
-                    } else { try await YouTube.shared.search(q) }
+                    } else {
+                        try await YouTube.shared.search(q, casts: active.flatMap { has[$0]?.casts.isEmpty } == false)
+                    }
                 guard !Task.isCancelled else { return }
                 let plays = Dictionary(r.songs.map { ($0.video, $0.plays) }, uniquingKeysWith: { a, _ in a })
                 let own = mine.map { t in
@@ -254,15 +256,16 @@ extension Library {
         s.fault = nil
         s.short = nil
         s.opened = false
-        if !d.isAlbum { suggest(d.id, who: nil, anew: true) }
+        if !d.isAlbum, !d.isCast { suggest(d.id, who: nil, anew: true) }
         s.work?.cancel()
         s.work = Task {
             do {
                 // A guest is not shown a playlist only its keeper may see.
-                var who: Person?
+                // YouTube's own lists of episodes are an account's; how far a podcast was heard is told to it as well.
+                var who = d.isAuto || (d.isShow && active.flatMap { has[$0]?.records } == true) ? active : nil
                 var p: DiscPage
-                do { p = try await YouTube.shared.disc(d) } catch let f as Fault {
-                    guard !d.isAlbum, let active, f.grave else { throw f }
+                do { p = try await YouTube.shared.disc(d, who: who) } catch let f as Fault {
+                    guard !d.isAlbum, who == nil, let active, f.grave else { throw f }
                     who = active
                     p = try await YouTube.shared.disc(d, who: active)
                 }
@@ -280,7 +283,7 @@ extension Library {
                 }
                 s.opened = true
                 shelve(d, s)
-                if !d.isAlbum {
+                if !d.isAlbum, !d.isCast {
                     await facts.years(s.page?.songs ?? []) { [self] in
                         if !Task.isCancelled, let l = s.page?.songs { s.page?.songs = facts.fill(l) }
                     }
@@ -295,6 +298,22 @@ extension Library {
                     }
                 }
             }
+        }
+    }
+    /// The next episodes of a podcast, once the end of those shown is near.
+    func moreEpisodes(_ d: Disc) {
+        guard let s = sleeves[d], s.opened, s.short == nil, let p = s.page, let key = p.more else { return }
+        s.opened = false
+        let who = d.isAuto || active.flatMap { has[$0]?.records } == true ? active : nil
+        s.work = Task {
+            do {
+                let n = try await YouTube.shared.episodes(key, of: p, who: who)
+                guard !Task.isCancelled, let now = s.page?.songs else { return }
+                let have = Set(now.map(\.video))
+                s.page?.more = n.more
+                part(now + n.songs.filter { !have.contains($0.video) }, s, d)
+            } catch { if !Task.isCancelled { s.short = error.localizedDescription } }
+            if !Task.isCancelled { s.opened = true }
         }
     }
     /// The whole discography, once its page is looked at: the artist's own shows only the first ten.

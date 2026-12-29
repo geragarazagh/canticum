@@ -23,6 +23,7 @@ import Observation
 
     func fill(_ l: [Track]) -> [Track] {
         l.map { t in
+            if t.episode != nil { return t }  // its day and its plays came with it
             var t = t
             let f = kept.songs[t.video]
             t.released = f?.released ?? t.albumID.flatMap { kept.years[$0] }

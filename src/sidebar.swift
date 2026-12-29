@@ -1,8 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The rows an account has above its playlists, in their order. Home and Liked Music are everybody's; albums and
-/// artists stand there while there are any.
+/// The rows an account has above its playlists, in their order. Home and Liked Music are everybody's; albums, artists,
+/// podcasts and one's own uploads stand there while there are any.
 struct Spot: Identifiable {
     var id: String, name: String, icon: String, to: Screen
     @MainActor static func all(_ p: Person) -> [Spot] {
@@ -16,6 +16,9 @@ struct Spot: Identifiable {
         ]
             + (h.albums.isEmpty ? [] : [row("albums", "Albums", "square.stack", .albums(p))])
             + (h.stars.isEmpty ? [] : [row("artists", "Artists", "music.microphone", .artists(p))])
+            + (h.casts.isEmpty ? [] : [row("podcasts", "Podcasts", "dot.radiowaves.left.and.right", .podcasts(p))])
+            + (Library.shared.playlist(Playlist.uploads(p)) == nil
+                ? [] : [row("uploads", "Uploads", "square.and.arrow.up", .playlist(Playlist.uploads(p)))])
     }
 }
 
@@ -72,7 +75,7 @@ private struct SpotRow: View {
         .font(.system(size: y(13))).padding(.vertical, max(0, y(13) - 13)).contentShape(.rect).onHover {
             lib.nav.point(.screen(s.to, s.name), $0)
         }
-        .modifier(Takes(on: list != nil) { if let list { lib.add($0, to: list.id) } })
+        .modifier(Takes(on: list?.isLiked == true) { if let list { lib.add($0, to: list.id) } })
         // An empty one too: a row of a sidebar without a badge keeps the system's size of letters whatever is asked of
         // it (macOS 27.2).
         .badge(list.flatMap { $0.tracks.isEmpty ? nil : Text("\($0.tracks.count)") })

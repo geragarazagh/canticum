@@ -32,14 +32,28 @@ struct Track: Codable, Hashable, Identifiable, Sendable {
     var plays: Int?  // as YouTube Music counts them: every version of the song together
     var number: Int?  // its place on its album, where it was read from one
     var explicit: Bool?  // as YouTube Music marks it
+    var episode: Episode?  // it is one of a podcast; `album` is then the podcast
+    var upload: String?  // one's own, brought to YouTube Music by hand: the number it is deleted by
     // YouTube repeats the same place numbers in different playlists (seen 2026-12-25), so a place is known by both.
     var id: String { entry.map { (list ?? "") + "/" + $0 } ?? video }
     var artist: String { artists.map(\.name).joined(separator: ", ") }
     var time: String { clock(seconds) }
     var year: String { String((released ?? "").prefix(4)) }
+    /// Of an episode: «Dec 20», of another year «Dec 20, 2025».
+    var day: String {
+        guard let r = released, let d = try? Date(r, strategy: .iso8601.year().month().day()) else { return "" }
+        let s = Date.FormatStyle(locale: Locale(identifier: "en_US"), timeZone: .gmt).month(.abbreviated).day()
+        return d.formatted(year == String(Calendar.current.component(.year, from: .now)) ? s : s.year())
+    }
     /// The same song in another upload (Numb of the single and of the album): the library knows it by its name and
     /// first artist.
     var name: String { (title + "\n" + (artists.first?.name ?? "")).lowercased() }
+}
+/// What an episode of a podcast has besides a song. `part`: how much of it was listened to, 0 to 1; YouTube tells it to
+/// an account whose history is on.
+struct Episode: Codable, Hashable, Sendable {
+    var text = "", part: Double?
+    var over: Bool { part ?? 0 > 0.95 }
 }
 /// A playlist in an account's library: one it made, one of somebody else it keeps, or its Liked Music.
 struct Playlist: Codable, Hashable, Identifiable, Sendable {
@@ -54,19 +68,29 @@ struct Playlist: Codable, Hashable, Identifiable, Sendable {
     /// A playlist of somebody else's may be kept by two accounts, so it goes under both names.
     static func kept(_ id: String, _ p: Person) -> String { id + "@" + p.id }
     static func real(_ id: String) -> String { id.hasPrefix("LM-") ? "LM" : String(id.prefix { $0 != "@" }) }
+    /// The songs an account has brought to YouTube Music itself. It is no playlist there, but behaves as one here.
+    static func uploads(_ p: Person) -> String { "MLPT-" + p.id }
+    var isUploads: Bool { id.hasPrefix("MLPT-") }
     var isLiked: Bool { id.hasPrefix("LM-") }
-    var mine: Bool { own != false && !isLiked }
+    var mine: Bool { own != false && !isLiked && !isUploads }
     var takes: Bool { own != false || isLiked }  // songs can be put into it and taken out
 }
 /// An album, or a playlist of somebody else's: what stands as a cover and opens as a page. One is known by its address
 /// alone.
 struct Disc: Codable, Hashable, Identifiable, Sendable {
-    var id: String  // MPREb… an album, VL… a playlist
+    var id: String  // MPREb… an album, VL… a playlist, MPSP… a podcast
     var title: String
     var sub = ""  // the line under it: whose, of what year
     var art: String?
     var list: String?  // its songs as a playlist: by that one it is saved
     var isAlbum: Bool { id.hasPrefix("MPRE") }
+    var isShow: Bool { id.hasPrefix("MPSP") }
+    /// YouTube's own two lists of episodes, an account's: the new ones, and those put aside.
+    var isAuto: Bool { id == "VLRDPN" || id == "VLSE" }
+    /// It holds episodes, not songs.
+    var isCast: Bool { isShow || isAuto }
+    /// Its number as a playlist.
+    var bare: String { String(id.dropFirst(isShow ? 4 : 2)) }
     /// «Single • Artist • 2020», the first and the last word not always there.
     private var words: [String] { sub.components(separatedBy: " • ") }
     var year: Int? { words.last.flatMap { $0.count == 4 ? Int($0) : nil } }
@@ -78,6 +102,7 @@ struct Disc: Codable, Hashable, Identifiable, Sendable {
 }
 struct DiscPage: Codable, Sendable {
     var disc: Disc, artists: [Artist] = [], line = "", length = "", text = "", songs: [Track] = [], next: String? = nil
+    var more: String? = nil  // of a podcast: the key to its next twenty episodes
 }
 /// An artist as a round picture: in a row of Home, or among those an account follows.
 struct Star: Codable, Hashable, Identifiable, Sendable {
@@ -379,8 +404,8 @@ actor YouTube: Wire {
                 let t = i["musicTwoRowItemRenderer"]
                 let run = t["title"]["runs"][0]
                 guard let b = run["navigationEndpoint"]["browseEndpoint"]["browseId"].string, b.hasPrefix("VL"),
-                    b != "VLSE", let name = run["text"].string
-                else { return nil }  // SE: episodes of podcasts put aside
+                    !Disc(id: b, title: "").isAuto, let name = run["text"].string
+                else { return nil }  // episodes of podcasts: they stand on the page of podcasts
                 let id = String(b.dropFirst(2))
                 let signs = t["menu"].all("iconType").compactMap(\.string)
                 let own = signs.contains("DELETE") || signs.contains("EDIT")
@@ -473,6 +498,47 @@ actor YouTube: Wire {
             }
         }
     }  // among albums it says nothing; a single and an EP say so
+    /// The podcasts an account follows; before them YouTube's own lists of new episodes and of those put aside, if there
+    /// is anything in them.
+    func shows(_ who: Person) async throws -> [Disc] {
+        try await grid(["browseId": "FEmusic_library_non_music_audio_list"], who: who).compactMap { x in
+            let r = x["musicTwoRowItemRenderer"]
+            guard let id = r["title"]["runs"][0]["navigationEndpoint"]["browseEndpoint"]["browseId"].string else {
+                return nil  // «Add podcast»
+            }
+            let d = Disc(id: id, title: r["title"].text, sub: r["subtitle"].text, art: art(r["thumbnailRenderer"]))
+            guard d.isCast else { return nil }
+            return Disc(id: id, title: d.title, sub: d.sub, art: d.art, list: d.bare)
+        }
+    }
+    /// The songs an account has uploaded, the last first.
+    func uploads(_ who: Person) async throws -> [Track] {
+        var j = try await music("browse", ["browseId": "FEmusic_library_privately_owned_tracks"], who: who)
+        var out: [Track] = []
+        var shelf = j.all("musicShelfRenderer").first
+        // Without any the page says so in words.
+        if shelf == nil, j.all("sectionListRenderer").isEmpty { throw Fault.odd() }
+        while let s = shelf {
+            out += s["contents"].array.compactMap {
+                let r = $0["musicResponsiveListItemRenderer"]
+                guard var t = track(r) else { return nil }
+                // Its artist and album have pages of their own kind, not shown here.
+                t.artists = t.artists.map { Artist(name: $0.name) }
+                t.album = column(r, 2).text.isEmpty ? nil : column(r, 2).text
+                t.upload = r.all("musicDeletePrivatelyOwnedEntityCommand").first?["entityId"].string
+                t.list = Playlist.uploads(who)
+                t.entry = nil
+                return t
+            }
+            guard let n = s["continuations"][0]["nextContinuationData"]["continuation"].string else { break }
+            j = try await music("browse", ["continuation": n], who: who)
+            shelf = j.all("musicShelfContinuation").first
+        }
+        return out
+    }
+    func unload(_ entity: String, _ who: Person) async throws {
+        _ = try await music("music/delete_privately_owned_entity", ["entityId": entity], who: who, change: true)
+    }
     /// The artists an account is subscribed to.
     func stars(_ who: Person) async throws -> [Star] {
         var j = try await music("browse", ["browseId": "FEmusic_library_corpus_artists"], who: who)
@@ -502,7 +568,7 @@ actor YouTube: Wire {
         p.disc.art = art(h["thumbnail"]) ?? d.art
         p.disc.list =
             d.isAlbum
-            ? h.all("playlistId").compactMap(\.string).first { $0.hasPrefix("OLAK") } : String(d.id.dropFirst(2))
+            ? h.all("playlistId").compactMap(\.string).first { $0.hasPrefix("OLAK") } : d.bare
         p.artists = names(h["straplineTextOne"].runs)
         if p.artists.isEmpty, let n = h["facepile"]["avatarStackViewModel"]["text"]["content"].string {
             p.artists = [Artist(name: n)]
@@ -510,7 +576,13 @@ actor YouTube: Wire {
         p.line = h["subtitle"].text
         p.length = h["secondSubtitle"].text
         p.text = h["description"].all("description").first?.text ?? ""
-        if let s = j.all(d.isAlbum ? "musicShelfRenderer" : "musicPlaylistShelfRenderer").first {
+        if d.isCast {
+            guard let s = j.all("musicShelfRenderer").first ?? j.all("musicPlaylistShelfRenderer").first else {
+                return p
+            }
+            p.songs = cast(s, of: d.isShow ? p.disc : nil, by: p.artists)
+            p.more = Self.next(s)
+        } else if let s = j.all(d.isAlbum ? "musicShelfRenderer" : "musicPlaylistShelfRenderer").first {
             p.songs = s["contents"].array.compactMap { track($0["musicResponsiveListItemRenderer"]) }.enumerated().map {
                 i, t in
                 var t = t
@@ -528,6 +600,77 @@ actor YouTube: Wire {
             if s["contents"].array.last?.all("continuationCommand").isEmpty == false { p.next = p.disc.list }
         }
         return p
+    }
+
+    // MARK: podcasts
+
+    func episodes(_ key: String, of p: DiscPage, who: Person?) async throws -> (songs: [Track], more: String?) {
+        let j = try await music("browse", ["continuation": key], who: who)
+        guard let s = j.all("musicShelfContinuation").first else { return ([], nil) }
+        return (cast(s, of: p.disc.isShow ? p.disc : nil, by: p.artists), Self.next(s))
+    }
+    /// The episodes of a shelf. `show`: the podcast whose page it is; else each says its own.
+    private func cast(_ shelf: J, of show: Disc?, by who: [Artist]) -> [Track] {
+        shelf["contents"].array.compactMap { x -> Track? in
+            let e = x["musicMultiRowListItemRenderer"]
+            if e.there {
+                guard let v = e["onTap"]["watchEndpoint"]["videoId"].string else { return nil }
+                let words = e["subtitle"].runs.compactMap { $0["text"].string }
+                let own = e["menu"].all("browseId").compactMap(\.string).first { $0.hasPrefix("MPSP") }
+                let long = e["playbackProgress"]["musicPlaybackProgressRenderer"]
+                return Track(
+                    video: v, title: e["title"].text,
+                    artists: show == nil ? [Artist(name: e["secondTitle"].text)] : who,
+                    seconds: Self.long(long["durationText"].text), art: art(e["thumbnail"]),
+                    album: show?.title ?? e["secondTitle"].text, albumID: show?.id ?? own,
+                    released: words.last.flatMap(Self.day),
+                    plays: words.first { $0.hasSuffix(" views") || $0.hasSuffix(" plays") }.flatMap(count),
+                    explicit: strong(e["badges"]),
+                    episode: Episode(
+                        text: e["description"].text.replacing(#/\s+/#, with: " "),
+                        part: long["playbackProgressPercentage"].number.flatMap { $0 > 0 ? $0 / 100 : nil }))
+            }
+            // Those put aside come as rows of a playlist: «1d ago • podcast».
+            let r = x["musicResponsiveListItemRenderer"]
+            guard var t = track(r) else { return nil }
+            let line = column(r, 1).runs
+            let from = line.first {
+                $0["navigationEndpoint"]["browseEndpoint"]["browseId"].string?.hasPrefix("MPSP") == true
+            }
+            t.entry = nil
+            t.album = from?["text"].string
+            t.albumID = from?["navigationEndpoint"]["browseEndpoint"]["browseId"].string
+            t.artists = from.map { [Artist(name: $0["text"].string ?? "")] } ?? []
+            t.released = line.first?["text"].string.flatMap(Self.day)
+            t.episode = Episode()
+            return t
+        }
+    }
+    /// «1 hr 49 min» in seconds.
+    static func long(_ s: String) -> Int {
+        s.matches(of: #/([0-9]+) (hr|min|sec)/#).reduce(0) {
+            $0 + (Int($1.1) ?? 0) * (["hr": 3600, "min": 60][String($1.2)] ?? 1)
+        }
+    }
+    /// «5h ago», «3d ago», «Dec 20», «Dec 20, 2025» as «2026-12-20».
+    static func day(_ s: String) -> String? {
+        // A day written out is that day wherever the Mac stands; «ago» is reckoned by the Mac's own clock.
+        func told(_ d: Date, _ z: TimeZone = .gmt) -> String {
+            d.formatted(Date.ISO8601FormatStyle(timeZone: z).year().month().day())
+        }
+        if let m = s.wholeMatch(of: #/([0-9]+) ?(min|mo|m|h|d|w|y)[a-z]* ago/#), let n = Double(m.1) {
+            let day = 86400.0
+            let units: [String: Double] = ["h": 3600, "d": day, "w": 7 * day, "mo": 30.44 * day, "y": 365.25 * day]
+            return told(.now - n * (units[String(m.2)] ?? 0), .current)
+        }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .gmt
+        f.dateFormat = "MMM d, yyyy"
+        if let d = f.date(from: s) { return told(d) }
+        let y = Calendar.current.component(.year, from: .now)
+        guard let d = f.date(from: "\(s), \(y)") else { return nil }
+        return d > .now + 86400 ? f.date(from: "\(s), \(y - 1)").map { told($0) } : told(d)
     }
 
     // MARK: under a playlist
@@ -682,7 +825,8 @@ actor YouTube: Wire {
     struct Found: Sendable {
         var artists: [ArtistPage] = [], discs: [Disc] = [], songs: [Track] = [], lists: [Disc] = []
     }
-    func search(_ q: String) async throws -> Found {
+    /// `casts`: podcasts as well, for an account that follows any.
+    func search(_ q: String, casts: Bool = false) async throws -> Found {
         // The numbers are the site's own filters «Artists», «Albums» and «Songs», then «Community playlists» and
         // «Featured playlists».
         func rows(_ kind: String) async throws -> [J] {
@@ -690,8 +834,10 @@ actor YouTube: Wire {
                 "search",
                 [
                     "query": q,
-                    "params": kind.count == 1
-                        ? "EgWKAQI\(kind)AWoMEA4QChADEAQQCRAF" : "EgeKAQQoA\(kind)BagwQDhAKEAMQBRAJEAQ%3D",
+                    "params": kind == "JQ"
+                        ? "EgWKAQJQAWoMEA4QChADEAQQCRAF"
+                        : kind.count == 1
+                            ? "EgWKAQI\(kind)AWoMEA4QChADEAQQCRAF" : "EgeKAQQoA\(kind)BagwQDhAKEAMQBRAJEAQ%3D",
                 ]
             ).all("musicShelfRenderer").first?["contents"].array.map { $0["musicResponsiveListItemRenderer"] } ?? []
         }
@@ -700,10 +846,12 @@ actor YouTube: Wire {
         async let s = rows("I")
         async let c = rows("EA")
         async let y = rows("Dg")
+        async let p = casts ? rows("JQ") : []
         return Found(
             artists: try await a.compactMap(face), discs: try await d.compactMap(disc),
             songs: try await s.compactMap(track),
-            lists: ((try? await c) ?? []).compactMap(deck) + ((try? await y) ?? []).compactMap(deck))
+            lists: ((try? await p) ?? []).prefix(5).compactMap(show) + ((try? await c) ?? []).compactMap(deck)
+                + ((try? await y) ?? []).compactMap(deck))
     }
     /// A song by its number alone, as the site puts it into its queue.
     func song(_ video: String) async throws -> Track {
@@ -939,6 +1087,15 @@ actor YouTube: Wire {
         return Disc(
             id: id, title: column(r, 0).text, sub: column(r, 1).text.replacing(#/^Playlist • /#, with: ""),
             art: art(r["thumbnail"]), list: String(id.dropFirst(2)))
+    }
+    /// A podcast among what was found.
+    private func show(_ r: J) -> Disc? {
+        guard let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].string, id.hasPrefix("MPSP") else {
+            return nil
+        }
+        return Disc(
+            id: id, title: column(r, 0).text, sub: "Podcast • " + column(r, 1).text, art: art(r["thumbnail"]),
+            list: String(id.dropFirst(4)))
     }
     private func disc(_ r: J) -> Disc? {
         guard let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].string, id.hasPrefix("MPRE") else {

@@ -5,7 +5,7 @@ extension Library {
 
     /// A playlist of the library is that one, by whatever way it is come to.
     func proper(_ s: Screen) -> Screen {
-        guard case .disc(let d) = s, !d.isAlbum, case let id = String(d.id.dropFirst(2)),
+        guard case .disc(let d) = s, !d.isAlbum, !d.isShow, case let id = d.bare,
             let p = playlist(id)
                 ?? active.flatMap({ playlist(id == "LM" ? Playlist.liked($0) : Playlist.kept(id, $0)) })
         else { return s }
@@ -53,7 +53,7 @@ extension Library {
             hand(to: p)
             quiet("")
             front(p, anew: false)
-        case .albums(let p), .artists(let p):
+        case .albums(let p), .artists(let p), .podcasts(let p):
             hand(to: p)
             quiet("")
         case .nowhere: quiet("")
@@ -82,6 +82,7 @@ extension Library {
         case .home: "Home"
         case .albums: "Albums"
         case .artists: "Artists"
+        case .podcasts: "Podcasts"
         case .nowhere: ""
         }
     }
@@ -122,7 +123,7 @@ extension Library {
     /// What is shown, named for the field that can look through it; nil: there is nothing to sift.
     var place: String? {
         switch screen {
-        case .playlist, .albums, .artists, .disc, .downloads: title(screen)
+        case .playlist, .albums, .artists, .podcasts, .disc, .downloads: title(screen)
         default: nil
         }
     }
@@ -146,7 +147,7 @@ extension Library {
         func page(_ id: String) -> Screen? {
             id.hasPrefix("UC")
                 ? .artist(Artist(name: "", id: id))
-                : id.hasPrefix("MPRE") || id.hasPrefix("VL") ? .disc(Disc(id: id, title: "")) : nil
+                : ["MPRE", "MPSP", "VL"].contains(where: id.hasPrefix) ? .disc(Disc(id: id, title: "")) : nil
         }
         switch part.first ?? "" {
         case "watch": return value("v").flatMap { $0.wholeMatch(of: /[A-Za-z0-9_-]{11}/) == nil ? nil : .song($0) }
@@ -208,15 +209,17 @@ extension Library {
 
     func address(_ s: Screen) -> String? {
         switch s {
+        case .playlist(let id) where id.hasPrefix("MLPT-"): "https://music.youtube.com/library/uploaded_songs"
         case .playlist(let id): "https://music.youtube.com/playlist?list=\(Playlist.real(id))"
         case .artist(let a): a.id.map { "https://music.youtube.com/channel/\($0)" }
         case .disc(let d):
             d.isAlbum
                 ? "https://music.youtube.com/\(d.list.map { "playlist?list=\($0)" } ?? "browse/\(d.id)")"
-                : "https://music.youtube.com/playlist?list=\(d.id.dropFirst(2))"
+                : "https://music.youtube.com/playlist?list=\(d.bare)"
         case .home: "https://music.youtube.com"
         case .albums: "https://music.youtube.com/library/albums"
         case .artists: "https://music.youtube.com/library/artists"
+        case .podcasts: "https://music.youtube.com/library/podcasts"
         case .search(let q), .library(let q):
             URL(string: "https://music.youtube.com/search")?.appending(queryItems: [URLQueryItem(name: "q", value: q)])
                 .absoluteString
@@ -248,7 +251,7 @@ extension Library {
     var canPickAll: Bool { whole == nil && !shown.isEmpty }
     func pickAll() { picked = Set(shown.map(\.id)) }
     var canRemovePicked: Bool {
-        if screen == .downloads {
+        if screen == .downloads || uploaded != nil {
             whole == nil && !picked.isEmpty
         } else if case .playlist(let id) = screen {
             whole == nil && !picked.isEmpty && playlist(id)?.takes == true
@@ -257,12 +260,20 @@ extension Library {
             false
         }
     }
+    /// One's own uploads, if they are what is shown.
+    private var uploaded: String? {
+        if case .playlist(let id) = screen, playlist(id)?.isUploads == true { id } else { nil }
+    }
     /// Of what is seen: a song marked and then hidden by the words in the field stays.
     func removePicked() {
         if screen == .downloads, canRemovePicked {
             let l = Set(shown.filter { picked.contains($0.id) }.map(\.video))
             picked = []
             Shelf.shared.remove(l, undo)
+            return
+        }
+        if uploaded != nil, canRemovePicked {
+            unloading = shown.filter { picked.contains($0.id) }
             return
         }
         if case .playlist(let id) = screen, canRemovePicked { remove(picked.intersection(shown.map(\.id)), from: id) }

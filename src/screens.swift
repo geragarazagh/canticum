@@ -12,6 +12,7 @@ enum Screen: Codable, Hashable {
     case home(Person)
     case albums(Person)
     case artists(Person)
+    case podcasts(Person)
     case downloads
 }
 /// Where the search field looks: everywhere, in the account's library, in what is shown.
@@ -38,4 +39,12 @@ struct Sort: Codable, Hashable {
 }
 /// What an account has besides its playlists. Kept on the disk, so that its pages are there at once.
 // records: YouTube's watch history is on
-struct Has: Codable, Equatable { var albums: [Disc] = [], stars: [Star] = [], records = false }
+struct Has: Codable, Equatable {
+    var albums: [Disc] = [], stars: [Star] = [], records = false
+    private var shows: [Disc]?  // a file of before 2026-12-29 has none
+    var casts: [Disc] {
+        get { shows ?? [] }
+        set { shows = newValue }
+    }
+    init() {}
+}

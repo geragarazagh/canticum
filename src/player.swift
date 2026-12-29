@@ -76,6 +76,13 @@ struct Trouble: Equatable {
     private var hand: Hand?
     private(set) var kbps = 0
     private var gain: Float = 1  // to YouTube's even loudness
+    /// How fast it goes: 1, but for an episode of a podcast.
+    var pace: Float = 1 {
+        didSet {
+            player?.defaultRate = pace
+            if wanted, pace != oldValue, player?.timeControlStatus != .paused { player?.rate = pace }
+        }
+    }
     var loud: Float { didSet { player?.volume = (lean ?? gain) * loud } }
 
     init(_ t: Track, fresh: Bool = false, loud l: Float = 1) {
@@ -110,6 +117,8 @@ struct Trouble: Equatable {
                 let p = AVPlayer(playerItem: item)
                 self.gain = gain
                 p.volume = gain * loud
+                p.defaultRate = pace
+                item.audioTimePitchAlgorithm = .timeDomain
                 p.allowsExternalPlayback = false
                 player = p
                 pulse = p.observe(\.timeControlStatus) { [weak self] p, _ in
@@ -156,7 +165,7 @@ struct Trouble: Equatable {
             lean = nil
             player.volume = gain * loud
         }
-        player.playImmediately(atRate: 1)
+        player.playImmediately(atRate: pace)
         player.automaticallyWaitsToMinimizeStalling = true
     }
     func pause() {
@@ -338,6 +347,26 @@ struct Rounds: Codable, Sendable {
     private(set) var owner: Person?  // in whose name everything was done when this list was begun
     private(set) var shuffle = false
     private(set) var again = Again.off
+    /// The speed of episodes; songs go as they were recorded.
+    private(set) var pace = settings.object(forKey: "pace") as? Float ?? 1
+    static let paces: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+    static func name(_ v: Float) -> String { v.formatted(.number.locale(Locale(identifier: "en_US"))) + "×" }
+    func setPace(_ v: Float) {
+        pace = v
+        settings.set(v, forKey: "pace")
+        for d in decks.values where d.track.episode != nil { d.pace = v }
+        tell()
+    }
+    /// Where an episode was left, while the app is open, and before that where YouTube says: only for an account whose
+    /// history is on, as in Vidimus; else it begins anew.
+    @ObservationIgnored var remembers: (() -> Bool)?
+    @ObservationIgnored private var stood: [String: Double] = [:]
+    private func resumes(_ t: Track) -> Double {
+        guard let e = t.episode, remembers?() == true else { return 0 }
+        let long = Double(t.seconds)
+        let at = stood[t.video] ?? (e.part ?? 0) * long
+        return at > 30 && at < long * 0.95 ? at : 0
+    }
     /// The player's own loudness, beside the Mac's; kept.
     private(set) var volume = settings.object(forKey: "volume") as? Float ?? 1
     var muted = false { didSet { level() } }
@@ -474,7 +503,8 @@ struct Rounds: Codable, Sendable {
     /// Asked five times a second. The ends of both songs are looked at in its last 25 seconds, for a stream they are
     /// fetched; the last seconds of this one set the other.
     private func seam(_ now: Double) {
-        guard playing, armed == nil, arming == nil, fading == 1, place.length > 0, place.length - now < 25,
+        guard playing, current?.episode == nil, armed == nil, arming == nil, fading == 1, place.length > 0,
+            place.length - now < 25,
             let d = deck, let t = following()
         else { return }
         let n: Deck
@@ -865,6 +895,11 @@ struct Rounds: Codable, Sendable {
         _ t: Track, fresh: Bool = false, at start: Double = 0, silent: Bool = false,
         why: (ended: String, began: String)? = nil
     ) {
+        var start = start
+        if why != nil, let c = current, c.episode != nil {
+            stood[c.video] = why?.ended == "end" ? 0 : place.seconds
+        }
+        if why != nil, start == 0 { start = resumes(t) }
         if let why {
             journal.end(why.ended, at: why.ended == "end" ? place.length : place.seconds)
             closeStretch(at: place.seconds)
@@ -952,6 +987,7 @@ struct Rounds: Codable, Sendable {
         if let d = decks[t.id], d.until > .now { return d }
         decks[t.id]?.drop()
         let d = Deck(t, fresh: fresh, loud: muted ? 0 : volume * fading)
+        if t.episode != nil { d.pace = pace }
         decks[t.id] = d
         return d
     }
@@ -1148,7 +1184,7 @@ struct Rounds: Codable, Sendable {
             MPMediaItemPropertyTitle: t.title, MPMediaItemPropertyArtist: t.artist,
             MPMediaItemPropertyPlaybackDuration: place.length,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: place.seconds,
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? (t.episode == nil ? 1 : Double(pace)) : 0,
         ]
         if let img = Pictures.shared.ready(t.art, 544) {
             i[MPMediaItemPropertyArtwork] = artwork(img)

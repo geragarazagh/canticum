@@ -78,6 +78,9 @@ struct SongMenu: View {
                     lib.playlist(inPlaylist)?.isLiked == true ? "Remove from Liked Music" : "Remove from Playlist",
                     systemImage: "minus.circle"
                 ) { lib.remove(Set(songs.map(\.id)), from: inPlaylist) }
+            } else if songs.contains(where: { $0.upload != nil }) {
+                Divider()
+                Button("Delete from YouTube Music…", systemImage: "trash") { lib.unloading = songs }
             }
         }
     }
@@ -113,7 +116,10 @@ struct LeadItems: View {
         let who = t.artists.filter { $0.id != nil }
         if let id = t.albumID, lib.screen != .disc(Disc(id: id, title: "")) {
             let d = Disc(id: id, title: t.album ?? "", art: t.art)
-            Button("Go to Album", systemImage: "square.stack") { lib.open(.disc(d)) }
+            Button(
+                d.isShow ? "Go to Podcast" : "Go to Album",
+                systemImage: d.isShow ? "dot.radiowaves.left.and.right" : "square.stack"
+            ) { lib.open(.disc(d)) }
         }
         if who.count == 1 {
             Button("Go to Artist", systemImage: "music.microphone") { lib.open(.artist(who[0])) }
@@ -209,8 +215,8 @@ struct ListMenu: View {
                 }.pickerStyle(.menu)
             }
             Button("Delete Playlist…", systemImage: "trash") { lib.doomed = p }
-        } else if p.isLiked {
-            if let who = p.who { Hide(key: who.id + " liked") }
+        } else if p.isLiked || p.isUploads {
+            if let who = p.who { Hide(key: who.id + (p.isLiked ? " liked" : " uploads")) }
         } else {
             KeepItem(
                 d: Disc(id: "VL" + Playlist.real(p.id), title: p.title, art: p.art, list: Playlist.real(p.id)),
@@ -240,6 +246,7 @@ struct SongTable: View {
         case playlist(String)
         case artist, search
         case disc(album: Bool)
+        case show(own: Bool)  // a podcast; not its own page: episodes of several
         case files
     }
     static var row: CGFloat { z(38) + 8 }
@@ -276,7 +283,7 @@ struct SongTable: View {
         case .artist: "artist"
         case .search: "search"
         case .files: "downloads"
-        case .disc: if case .disc(let id) = source { id } else { "" }
+        case .disc, .show: if case .disc(let id) = source { id } else { "" }
         }
     }
     private var playlist: String? { if case .playlist(let id) = kind { id } else { nil } }
@@ -331,6 +338,23 @@ struct SongTable: View {
             Group {
                 if wide == 0 {
                     Color.clear
+                } else if case .show = kind {
+                    Table(of: Track.self, selection: picked, sortOrder: sort) {
+                        TableColumn("Title", sortUsing: Order(.title)) { title($0) }.width(
+                            min: 130, ideal: max(130, wide - z(narrow ? 64 : 164) - 90))
+                        if !narrow {
+                            TableColumn("Released", sortUsing: Order(.released, .reverse)) {
+                                figure($0, .released, $0.day)
+                            }.width(z(100))
+                        }
+                        if !tiny {
+                            TableColumn("Time", sortUsing: Order(.time)) {
+                                figure($0, .time, $0.seconds == 0 ? "" : $0.time)
+                            }.width(z(64))
+                        }
+                    } rows: {
+                        rows
+                    }
                 } else if wideKind {
                     Table(of: Track.self, selection: picked, sortOrder: sort) {
                         TableColumn("Title", sortUsing: Order(.title)) { title($0) }.width(
@@ -366,7 +390,8 @@ struct SongTable: View {
                                 if own { cell(t, .playlist) { Home(song: t) } } else { artist(t) }
                             }.width(min: 80, ideal: share(album ? 0.22 : 0.37, 80))
                         }
-                        if full {
+                        // Of what one has uploaded YouTube knows neither.
+                        if full, playlist?.hasPrefix("MLPT-") != true {
                             if !album {
                                 TableColumn("Released", sortUsing: Order(.released)) { figure($0, .released, $0.year) }
                                     .width(z(68))
@@ -521,11 +546,18 @@ struct SongTable: View {
                         Text(t.title).fontWeight(now ? .semibold : .regular).foregroundStyle(
                             now && !lib.picked.contains(t.id)
                                 ? AnyShapeStyle(.tint)
-                                : p.refused[t.video] != nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary)
-                        ).lineLimit(1).help(p.refused[t.video] ?? "")
+                                : p.refused[t.video] != nil
+                                    ? AnyShapeStyle(.tertiary)
+                                    : t.episode?.over == true ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+                        ).lineLimit(1).help(p.refused[t.video] ?? t.episode?.text ?? "")
                         Explicit(t: t, size: z(12))
                     }
-                    if narrow, kind != .artist, !album {
+                    if case .show(let own) = kind {
+                        // What it is about; among episodes of several, whose it is.
+                        Text((own ? t.episode?.text : t.album) ?? "").font(.system(size: z(11))).foregroundStyle(
+                            .secondary
+                        ).lineLimit(1)
+                    } else if narrow, kind != .artist, !album {
                         Names(artists: t.artists).font(.system(size: z(11))).foregroundStyle(.secondary)
                     }
                 }
@@ -839,6 +871,28 @@ struct SleepKey: View {
     }
 }
 
+/// The speed, there only while an episode of a podcast is on.
+struct PaceKey: View {
+    private var lib: Library { .shared }
+    var size: CGFloat
+    var body: some View {
+        let p = lib.player
+        if p.current?.episode != nil {
+            Menu {
+                ForEach(Player.paces, id: \.self) { v in
+                    Toggle(Player.name(v), isOn: Binding(get: { p.pace == v }, set: { _ in p.setPace(v) }))
+                }
+            } label: {
+                Text(Player.name(p.pace)).font(.system(size: size, weight: .semibold).monospacedDigit()).frame(
+                    height: size + 26
+                ).padding(.horizontal, 6).contentShape(.rect)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hand().foregroundStyle(
+                p.pace == 1 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint)
+            ).help("Speed").accessibilityLabel("Speed").accessibilityValue(Player.name(p.pace))
+        }
+    }
+}
 struct VolumeKey: View {
     var size: CGFloat, ink: AnyShapeStyle, dim: AnyShapeStyle
     var body: some View {
@@ -895,6 +949,7 @@ struct Bar: View {
             Times(c: c(1))
             HStack(spacing: 0) {
                 SleepKey(size: c(14), on: AnyShapeStyle(.tint))
+                PaceKey(size: c(13))
                 ShuffleKey(size: c(14), on: AnyShapeStyle(.tint), off: AnyShapeStyle(.secondary))
                 AgainKey(size: c(14), on: AnyShapeStyle(.tint), off: AnyShapeStyle(.secondary))
                 VolumeKey(size: c(1), ink: AnyShapeStyle(.tint), dim: AnyShapeStyle(.secondary))
@@ -1124,7 +1179,7 @@ struct Main: View {
     }
     private var name: String {
         switch lib.screen {
-        case .playlist, .home, .albums, .artists, .downloads: lib.title(lib.screen)
+        case .playlist, .home, .albums, .artists, .podcasts, .downloads: lib.title(lib.screen)
         default: ""
         }
     }
@@ -1239,6 +1294,11 @@ struct Main: View {
         case .albums(let p):
             CoverPage(
                 tiles: lib.albums(p).filter { lib.sifted($0.title + " " + $0.sub) }.map(Tile.disc), icon: "square.stack"
+            ).id(lib.screen)
+        case .podcasts(let p):
+            CoverPage(
+                tiles: (lib.has[p]?.casts ?? []).filter { lib.sifted($0.title + " " + $0.sub) }.map(Tile.disc),
+                icon: "dot.radiowaves.left.and.right"
             ).id(lib.screen)
         case .artists(let p):
             CoverPage(

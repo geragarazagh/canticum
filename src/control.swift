@@ -12,7 +12,7 @@ import AppKit
           sort-albums title|artist|newest|oldest
           downloads                 the songs on the disk; download-song NUMBER, remove-download NUMBER of the songs shown
           open LINK                 a link of YouTube Music: a song, an album, a playlist, an artist, a search
-          home | albums | artists   the pages of that account; discs: what stands on such a page, or among what was found
+          home | albums | artists | podcasts | uploads   the pages of that account; discs: what stands on such a page, or among what was found
           album NUMBER              one of discs
           like | dislike            the song that plays; a second time takes it back
           repeat off|all|one        queue: what comes next | queue add NUMBER | queue move FROM TO | queue drop NUMBER
@@ -24,6 +24,7 @@ import AppKit
           play PLAYLIST [NUMBER]    a playlist by its title or id, from its first song or the numbered one
           toggle | next | previous | stop
           shuffle on|off            sort title|artist|playlist|released|plays|time|none [down]
+          speed N                   of episodes of podcasts: 0.5 to 2
           seek SECONDS | volume 0-100 | mute        the player's own loudness, beside the Mac's
           sleep off|song|SECONDS    the sleep timer: when this song ends, or after so long; mini [away]: the small player and back; away: no window at all
           show PLAYLIST | search WORDS | artist NAME | full PLAYLIST | full song | full off
@@ -73,6 +74,7 @@ import AppKit
             return switch lib.screen {
             case .home(let a): only(lib.front(a).rows.flatMap(\.tiles))
             case .albums(let a): lib.albums(a)
+            case .podcasts(let a): lib.has[a]?.casts ?? []
             case .artist(let a): (lib.sheet(a).page?.albums.all ?? []) + (lib.sheet(a).page?.singles.all ?? [])
             default: lib.find(lib.screen).discs
             }
@@ -133,6 +135,17 @@ import AppKit
         case "artists":
             guard let a = lib.active else { return "!nobody is signed in" }
             lib.open(.artists(a))
+        case "podcasts":
+            guard let a = lib.active else { return "!nobody is signed in" }
+            lib.open(.podcasts(a))
+        case "uploads":
+            guard let a = lib.active, let l = lib.playlist(Playlist.uploads(a)) else { return "!nothing is uploaded" }
+            lib.open(.playlist(l.id))
+        case "speed":
+            guard let v = Float(rest), Player.paces.contains(v) else {
+                return "!speed " + Player.paces.map { "\($0)" }.joined(separator: ", ")
+            }
+            p.setPace(v)
         case "discs":
             return discs.enumerated().map { "\($0 + 1)\t\($1.id)\t\($1.title)\t\($1.sub)" }.joined(separator: "\n")
         case "album":
@@ -382,7 +395,8 @@ import AppKit
             "song": p.current?.title ?? "", "artist": p.current?.artist ?? "", "id": p.current?.id ?? "",
             "playing": p.playing, "position": (p.place.seconds * 100).rounded() / 100, "length": p.place.length,
             "sounding": p.sounding, "kbps": p.kbps,
-            "shuffle": p.shuffle, "repeat": p.again.rawValue, "volume": p.muted ? 0 : Int((p.volume * 100).rounded()),
+            "speed": p.current?.episode == nil ? 1 : p.pace, "shuffle": p.shuffle, "repeat": p.again.rawValue,
+            "volume": p.muted ? 0 : Int((p.volume * 100).rounded()),
             "like": p.current.map { l in
                 switch lib.liking(l) {
                 case .like: "like"

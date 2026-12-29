@@ -138,7 +138,7 @@ extension Library {
     private func stands(_ s: Screen) -> Bool {
         switch s {
         case .playlist(let id): playlists.contains { $0.id == id }
-        case .home(let p), .albums(let p), .artists(let p): people.contains { $0.id == p.id }
+        case .home(let p), .albums(let p), .artists(let p), .podcasts(let p): people.contains { $0.id == p.id }
         default: true
         }
     }
@@ -149,6 +149,8 @@ extension Library {
         async let albums = y.albums(p)
         async let stars = y.stars(p)
         async let records = y.records(p)
+        async let shows = y.shows(p)
+        async let uploads = y.uploads(p)
         var l = try await y.playlists(p)
         // The first time they are shown before their songs have come.
         if known.isEmpty, !changing, !Task.isCancelled {
@@ -193,11 +195,22 @@ extension Library {
                 l[i].size = s
             }
         }
+        let up = Playlist.uploads(p)
+        if let t = try? await uploads {
+            if !t.isEmpty {
+                l.append(
+                    Playlist(
+                        id: up, title: "Uploads", art: nil, tracks: t, who: p, own: false, size: "\(t.count) songs"))
+            }
+        } else if let old = known[up] {
+            l.append(old)
+        }
         // The rest of the library does not hold the playlists up: what of it did not come stays as it was.
         var h = has[p] ?? Has()
         if let a = try? await albums { h.albums = a }
         if let s = try? await stars { h.stars = s }
         if let r = try? await records { h.records = r }
+        if let s = try? await shows { h.casts = s }
         // So soon after a change YouTube may still tell the old ones.
         if !changing, changed < start - 20, !Task.isCancelled, has[p] != h {
             has[p] = h
@@ -241,7 +254,8 @@ extension Library {
     }
     func learn() {
         // Of what is on the screen: a library of thousands is not asked about in one go.
-        guard case .playlist(let id) = screen, let l = playlist(id), case let more = under(id).songs,
+        // Of one's own uploads YouTube knows no more than they say themselves.
+        guard case .playlist(let id) = screen, let l = playlist(id), !l.isUploads, case let more = under(id).songs,
             !l.tracks.isEmpty || !more.isEmpty
         else { return }
         Genres.shared.want(l.tracks)

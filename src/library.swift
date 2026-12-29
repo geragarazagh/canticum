@@ -19,6 +19,7 @@ import Observation
         didSet { settings.set(hidden.sorted(), forKey: "hidden") }
     }  // rows taken out of the sidebar
     var leaving: Person?  // asked whether to sign it out
+    var unloading: [Track] = []  // asked whether to delete these from what was uploaded
     var fault: String?  // why the playlists could not be brought up to date
     var notice: String?  // a change YouTube did not take
     let nav: Nav
@@ -184,13 +185,14 @@ import Observation
             case .offered(let id): .init(kind: "suggestions", id: id, title: self?.playlist(id)?.title)
             case .disc(let id):
                 .init(
-                    kind: id.hasPrefix("MPRE") ? "album" : "playlist", id: id,
+                    kind: id.hasPrefix("MPRE") ? "album" : id.hasPrefix("MPSP") ? "podcast" : "playlist", id: id,
                     title: self?.sleeves.keys.first { $0.id == id }?.title)
             case .row(let r): .init(kind: "home", id: nil, title: r)
             case .files: .init(kind: "downloads")
             }
         }
         player.whose = { [weak self] in self?.active }
+        player.remembers = { [weak self] in self.flatMap { s in s.active.flatMap { s.has[$0]?.records } } == true }
         player.turned = { [weak self] in self?.turned($0) }
         if player.current != nil { turned(player.current) }
         player.heard = { [weak self] in self?.report($0, $1, $2) }
@@ -245,7 +247,7 @@ import Observation
         remember()
     }
     /// The playlists of an account as rows of the sidebar; its Liked Music stands above them.
-    func rows(_ p: Person) -> [Playlist] { playlists.filter { $0.who == p && !$0.isLiked } }
+    func rows(_ p: Person) -> [Playlist] { playlists.filter { $0.who == p && !$0.isLiked && !$0.isUploads } }
 
     func playlist(_ id: String) -> Playlist? { playlists.first { $0.id == id } }
     func index() {

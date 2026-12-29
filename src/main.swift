@@ -66,6 +66,17 @@ struct Root: View {
             Text("It is deleted from YouTube Music too. This cannot be undone.")
         }
         .alert(
+            lib.unloading.count == 1
+                ? "Delete “\(lib.unloading.first?.title ?? "")”?" : "Delete \(lib.unloading.count) songs?",
+            isPresented: .init(get: { !lib.unloading.isEmpty }, set: { if !$0 { lib.unloading = [] } }),
+            presenting: lib.unloading.isEmpty ? nil : lib.unloading
+        ) { l in
+            Button("Delete", role: .destructive) { lib.unload(l) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("What was uploaded is deleted from YouTube Music. This cannot be undone.")
+        }
+        .alert(
             "Sign out of “\(lib.leaving?.name ?? "")”?",
             isPresented: .init(get: { lib.leaving != nil }, set: { if !$0 { lib.leaving = nil } }),
             presenting: lib.leaving
@@ -97,7 +108,7 @@ struct Root: View {
     func applicationDidFinishLaunching(_: Notification) { open() }
     override func began() {
         player.journal.note("open")
-        player.journal.begun = { Genres.shared.want([$0]) }
+        player.journal.begun = { if $0.episode == nil, $0.upload == nil { Genres.shared.want([$0]) } }
         Task { await YouTube.shared.warm() }
         Task.detached(priority: .utility) { await Pictures.wake() }
         player.wake = { [weak self] in self?.lib.playOrPause() }
@@ -206,13 +217,25 @@ struct Root: View {
         [
             item("Play", #selector(playPause), " ", []), item("Next", #selector(next), "\u{F703}"),
             item("Previous", #selector(previous), "\u{F702}"), .separator(),
-            item("Shuffle", #selector(shuffle), "s", [.command, .option]), again, asleep, .separator(),
+            item("Shuffle", #selector(shuffle), "s", [.command, .option]), again, paced, asleep, .separator(),
             item("Volume Up", #selector(louder), "\u{F700}"), item("Volume Down", #selector(quieter), "\u{F701}"),
             item("Mute", #selector(mute), "\u{F701}", [.command, .option]), .separator(), item("Like", #selector(like)),
             item("Dislike", #selector(dislike)), .separator(), item("Go to Current Song", #selector(current), "l"),
         ]
     }
     override var windows: [NSMenuItem] { [item("Switch to MiniPlayer", #selector(mini), "m", [.command, .shift])] }
+    /// Of an episode of a podcast; a song has none.
+    private var paced: NSMenuItem {
+        let i = NSMenuItem(title: "Speed", action: nil, keyEquivalent: "")
+        let m = NSMenu(title: i.title)
+        i.submenu = m
+        for v in Player.paces {
+            let x = item(Player.name(v), #selector(setPace(_:)))
+            x.representedObject = v
+            m.addItem(x)
+        }
+        return i
+    }
     private var asleep: NSMenuItem {
         let i = NSMenuItem(title: "Sleep Timer", action: nil, keyEquivalent: "")
         let m = NSMenu(title: i.title)
@@ -256,6 +279,9 @@ struct Root: View {
         case #selector(setAgain(_:)):
             i.state = i.representedObject as? String == player.again.rawValue ? .on : .off
             return true
+        case #selector(setPace(_:)):
+            i.state = i.representedObject as? Float == player.pace ? .on : .off
+            return player.current?.episode != nil
         case #selector(like), #selector(dislike):
             guard let t = player.current, lib.active != nil else { return false }
             let on = lib.liking(t) == (i.action == #selector(like) ? .like : .dislike)
@@ -296,6 +322,7 @@ struct Root: View {
     @objc func setAgain(_ i: NSMenuItem) {
         if let a = (i.representedObject as? String).flatMap(Again.init) { player.setAgain(a) }
     }
+    @objc func setPace(_ i: NSMenuItem) { if let v = i.representedObject as? Float { player.setPace(v) } }
     @objc func sleep(_ i: NSMenuItem) {
         if let n = i.representedObject as? Int { player.fallAsleep(.init(minutes: n)) }
     }

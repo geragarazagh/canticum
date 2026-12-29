@@ -70,7 +70,7 @@ struct DiscMenu: View {
     var d: Disc
     var body: some View {
         PlaceMenu(to: lib.proper(.disc(d)), name: d.title)
-        if d.list != nil, lib.active != nil, !lib.owns(d) {
+        if d.list != nil, !d.isAuto, lib.active != nil, !lib.owns(d) {
             Divider()
             KeepItem(d: d)
         }
@@ -238,7 +238,9 @@ struct DiscView: View {
     var body: some View {
         Scrolled(
             songs: lib.sifted(lib.songs(disc)), all: lib.songs(disc), source: .disc(disc.id),
-            kind: .disc(album: disc.isAlbum), under: lib.sift.isEmpty ? disc.id : nil
+            kind: disc.isCast ? .show(own: disc.isShow) : .disc(album: disc.isAlbum),
+            under: lib.sift.isEmpty && !disc.isCast ? disc.id : nil,
+            more: page.more == nil ? nil : { lib.moreEpisodes(disc) }
         ) { head }.onGeometryChange(for: CGFloat.self) {
             $0.size.width
         } action: {
@@ -289,19 +291,22 @@ struct DiscView: View {
             } label: {
                 Pill(name: bare ? "" : "Play", icon: "play.fill")
             }.buttonStyle(.plain).hand().disabled(songs.isEmpty)
-            Button {
-                lib.player.play(all: songs, .disc(d.id), shuffled: true)
-            } label: {
-                Pill(name: bare ? "" : "Shuffle", icon: "shuffle")
-            }.buttonStyle(.plain).hand().help("Shuffle").accessibilityLabel("Shuffle").disabled(songs.isEmpty)
-            if d.list != nil, lib.active != nil, !lib.owns(d) {
+            if !d.isCast {
+                Button {
+                    lib.player.play(all: songs, .disc(d.id), shuffled: true)
+                } label: {
+                    Pill(name: bare ? "" : "Shuffle", icon: "shuffle")
+                }.buttonStyle(.plain).hand().help("Shuffle").accessibilityLabel("Shuffle").disabled(songs.isEmpty)
+            }
+            if d.list != nil, !d.isAuto, lib.active != nil, !lib.owns(d) {
                 let on = lib.keeps(d)
                 Tool(
                     name: on ? "Remove from Library" : "Add to Library",
                     icon: on ? "checkmark.circle.fill" : "plus.circle", on: on
                 ) { lib.keep(d, !on) }
             }
-            if !songs.isEmpty { SaveTool(songs: songs) { lib.shelve(d) } }
+            // Of a podcast only what one will hear: an episode by its own menu.
+            if !songs.isEmpty, !d.isCast { SaveTool(songs: songs) { lib.shelve(d) } }
             if !sleeve.opened { ProgressView().controlSize(.small) }
         }.fixedSize()
     }
@@ -335,14 +340,17 @@ struct Scrolled<H: View>: View {
     private var lib: Library { .shared }
     var songs: [Track], all: [Track], source: Source, kind: SongTable.Kind
     var under: String?  // the playlist whose like stand under the songs
+    var more: (() -> Void)?  // the list has more of them: asked for when its end is near
+    @State private var near = false
     @ViewBuilder var top: H
     @State private var place = ScrollPosition()
     @State private var seen = CGRect.zero
     @State private var head: CGFloat = 0
     init(
         songs: [Track], all: [Track], source: Source, kind: SongTable.Kind, under: String? = nil,
-        @ViewBuilder top: () -> H
+        more: (() -> Void)? = nil, @ViewBuilder top: () -> H
     ) {
+        self.more = more
         self.under = under
         self.songs = songs
         self.all = all
@@ -367,6 +375,12 @@ struct Scrolled<H: View>: View {
             }
         }
         .scrollPosition($place)
+        .onScrollGeometryChange(for: Bool.self) {
+            $0.contentSize.height - $0.visibleRect.maxY < 1200
+        } action: {
+            near = $1
+        }
+        .onChange(of: [near ? 1 : 0, all.count], initial: true) { if near { more?() } }
         .onScrollGeometryChange(for: CGRect.self) { g in
             let v = g.visibleRect
             let i = g.contentInsets

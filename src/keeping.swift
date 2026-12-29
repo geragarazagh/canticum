@@ -84,6 +84,7 @@ extension Library {
     }
     func keeps(_ d: Disc, _ who: Person? = nil) -> Bool {
         guard let active = who ?? active else { return false }
+        if d.isShow { return has[active]?.casts.contains(d) == true }
         return d.isAlbum
             ? has[active]?.albums.contains { $0 == d || ($0.list != nil && $0.list == d.list) } == true
             : playlist(Playlist.kept(String(d.id.dropFirst(2)), active)) != nil
@@ -101,13 +102,19 @@ extension Library {
         let id = Playlist.kept(list, p)
         func album(_ on: Bool) {
             withAnimation(Motion.move) {
+                if d.isShow {
+                    has[p, default: Has()].casts.removeAll { $0 == d }
+                    // after YouTube's own lists of episodes
+                    if on, let n = has[p]?.casts.prefix(while: \.isAuto).count { has[p]?.casts.insert(d, at: n) }
+                    return
+                }
                 has[p, default: Has()].albums.removeAll { $0 == d || $0.list == list }
                 if on { has[p]?.albums.insert(d, at: 0) }
             }
             keepHas()
         }
         player.journal.note(on ? "save" : "unsave", ["title": d.title, "id": d.id])
-        if d.isAlbum {
+        if d.isAlbum || d.isShow {
             album(on)
         } else if on {
             playlists.append(
@@ -118,16 +125,28 @@ extension Library {
         if !on { tidy() }
         change(
             "\(d.title) was not \(on ? "added to" : "removed from") the library.", p,
-            back: { if d.isAlbum { album(!on) } }
+            back: { if d.isAlbum || d.isShow { album(!on) } }
         ) { [self] in
             try await YouTube.shared.keep(list, on, p)
-            if !d.isAlbum {
+            if !d.isAlbum, !d.isShow {
                 if on, let q = playlist(id) { sure.append(q) } else { sure.removeAll { $0.id == id } }
                 keep()
             }
         }
         undo.registerUndo(withTarget: self) { me in me.keep(d, !on, p) }
         undo.setActionName(on ? "Add to Library" : "Remove from Library")
+    }
+    /// One's own songs off YouTube Music, asked about before: nothing brings them back.
+    func unload(_ songs: [Track]) {
+        for t in songs {
+            guard let k = t.upload, let id = t.list, let p = playlist(id)?.who else { continue }
+            set(id) { $0.removeAll { $0.video == t.video } }
+            change("\(t.title) was not deleted.", p) { [self] in
+                try await YouTube.shared.unload(k, p)
+                done(id) { $0.removeAll { $0.video == t.video } }
+            }
+        }
+        picked.subtract(songs.map(\.id))
     }
     func follows(_ a: Artist) -> Bool {
         guard let active, let id = a.id else { return false }

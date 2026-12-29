@@ -54,7 +54,7 @@ extension Library {
         var known = t
         known.entry = entry
         real[t.entry!] = entry
-        player.rename(mine, entry)
+        player.rename(t, entry)
         set(id) { l in if let i = l.firstIndex(where: { $0.id == mine }) { l[i].entry = entry } }
         if picked.remove(mine) != nil { picked.insert(known.id) }
         return known.id
@@ -367,9 +367,10 @@ extension Library {
 
     /// A change of the queue, undone by ⌘Z like any other.
     func queued(_ name: String, _ f: () -> Void) {
-        let was = player.coming
+        let was = player.line.edit(player.current)
+        let ids = player.coming.map(\.id)
         f()
-        guard was.map(\.id) != player.coming.map(\.id) else { return }
+        guard ids != player.coming.map(\.id) else { return }
         undo.registerUndo(withTarget: self) { me in me.queued(name) { me.player.putBack(was) } }
         undo.setActionName(name)
     }

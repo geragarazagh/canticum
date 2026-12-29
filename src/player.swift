@@ -351,48 +351,47 @@ struct Rounds: Codable, Sendable {
     // songs YouTube does not give, with its reason: passed over, shown pale
     private(set) var refused: [String: String] = [:]
     private(set) var loading = false  // to sound, and not yet sounding
-    @ObservationIgnored var changed: (() -> Void)?  // something to remember for the next launch
+    @ObservationIgnored var changed: (() -> Void)?  // something to remember for the next launch, at once
+    @ObservationIgnored var moved: (() -> Void)?  // the same, but it comes thirty times a second under a held key
     @ObservationIgnored var wake: (() -> Void)?  // the play key while nothing is chosen
     // songs refused one after another while made ready: three, and it is not about the songs
     @ObservationIgnored private var dead = 0
     // the network went, and the music with it: it goes on by itself if the network is back within three minutes, not
     // hours later
     @ObservationIgnored private var cutOff: Date?
-    @ObservationIgnored private let line = NWPathMonitor()
+    @ObservationIgnored private let net = NWPathMonitor()
     @ObservationIgnored private var began = Date.distantPast
     @ObservationIgnored private var way = 0  // how we came to the song: 1 onwards, -1 back, 0 it was chosen
     @ObservationIgnored private var misses = 0
     let place = Place()
     let journal = Journal()
 
-    private var at = 0
-    private var order: [Track] = []  // the songs in the order they go, and where we are in it
+    /// What comes after what. A song beside its order is playing: `aside`.
+    private(set) var line = Queue()
     // «Repeat All»: the list once more, as it will go; made before the last song ends
     @ObservationIgnored private var round2: [Track]?
-    // the queue was put in order by hand: a sort of the list does not undo that
-    @ObservationIgnored private var byHand = false
     @ObservationIgnored var turned: ((Track?) -> Void)?  // another song is in the player
     @ObservationIgnored var heard: ((Track, Double, Double) -> Void)?  // a stretch of it has sounded, from and to
     /// What of the song has truly sounded and is not told yet; a leap ends a stretch.
     @ObservationIgnored private var stretch = (from: 0.0, sum: 0.0, told: false, kept: [(Double, Double)]())
-    @ObservationIgnored private var list: [Track] = []  // the same songs as the window shows them
     @ObservationIgnored private var aside = false { didSet { if !aside { found = nil } } }
     // the search the song beside the order came from; none: it came by «Play Next»
     @ObservationIgnored private var found: Source?
     @ObservationIgnored var rounds = Rounds()
     @ObservationIgnored private var counted = false  // the present song is already among those that sounded
-    private var round: String? {
-        switch source {
+    private var round: String? { Self.round(source) }
+    private static func round(_ s: Source?) -> String? {
+        switch s {
         case .playlist(let id), .artist(let id), .disc(let id): id
         case .files: "files"
         default: nil
         }
     }
     private var pale: Set<String> { Set(refused.keys) }
+    /// YouTube gives it.
+    private func fine(_ t: Track) -> Bool { refused[t.video] == nil }
     /// How many songs of the playing list this round still owes.
-    var left: Int { rounds.left(list, round).count }
-    // «Play Next»: taken before the order goes on; `aside`: such a one is playing
-    private(set) var queued: [Track] = []
+    var left: Int { rounds.left(line.list, round).count }
     @ObservationIgnored private var decks: [String: Deck] = [:]
     @ObservationIgnored private var tick: (AVPlayer, Any)?
     @ObservationIgnored private var retried: String?
@@ -421,7 +420,7 @@ struct Rounds: Codable, Sendable {
             }
         }
         remote()
-        line.pathUpdateHandler = { [weak self] p in
+        net.pathUpdateHandler = { [weak self] p in
             let on = p.status == .satisfied
             Task { @MainActor in
                 guard on, let self else { return }
@@ -432,7 +431,7 @@ struct Rounds: Codable, Sendable {
                 if Shelf.shared.stalled == nil { Shelf.shared.go() }
             }
         }
-        line.start(queue: .main)
+        net.start(queue: .main)
     }
     /// The sound itself, for checks: the clock of the player runs.
     var sounding: Double { deck?.player?.currentTime().seconds ?? -1 }
@@ -441,11 +440,11 @@ struct Rounds: Codable, Sendable {
     /// song of the list it stands beside.
     var mark: (Track, Double)? {
         guard let c = current else { return nil }
-        let mine = Set(list.map(\.id))
+        let mine = Set(line.list.map(\.id))
         if found == nil, mine.contains(c.id) { return (c, place.seconds) }
-        return (order.prefix(at + 1).last { mine.contains($0.id) } ?? order.first { mine.contains($0.id) }).map {
-            ($0, 0)
-        }
+        let beside =
+            line.order.prefix(line.at + 1).last { mine.contains($0.id) } ?? line.order.first { mine.contains($0.id) }
+        return beside.map { ($0, 0) }
     }
     private var deck: Deck? { current.flatMap { decks[$0.id] } }
 
@@ -459,9 +458,9 @@ struct Rounds: Codable, Sendable {
     private func following() -> Track? {
         guard let current, sleep != .song else { return nil }
         if again == .one { return current }
-        if let q = queued.first { return q }
-        if let n = order.indices.first(where: { $0 > at && refused[order[$0].video] == nil }) { return order[n] }
-        return again == .all && counted ? anew()?.first { refused[$0.video] == nil } : nil
+        if let q = line.queued.first { return q }
+        if let n = line.next(where: fine) { return line.order[n] }
+        return again == .all && counted ? anew()?.first(where: fine) : nil
     }
     /// Asked five times a second. The ends of both songs are looked at in its last 25 seconds, for a stream they are
     /// fetched; the last seconds of this one set the other.
@@ -520,7 +519,7 @@ struct Rounds: Codable, Sendable {
                 found = from
                 way = 0
                 dead = 0
-                queued.removeAll { $0.id == t.id }
+                line.beside(t)
                 begin(t, why: ("another", why))
                 return
             }
@@ -528,29 +527,19 @@ struct Rounds: Codable, Sendable {
         }
         source = from
         owner = whose?()
-        list = songs
         round2 = nil
         aside = false
         way = 0
         dead = 0
-        begun(anew: t)
-        if shuffle {
-            order = laid(rounds.order(songs, round, first: t, without: pale), t)
-            at = 0
-        } else {
-            order = laid(songs, t)
-            at = order.firstIndex { $0.id == t.id } ?? 0
-        }
+        line.begin(songs, with: t, dealt: shuffle ? rounds.order(songs, round, first: t, without: pale) : nil)
         begin(t, why: ("another", why))
     }
     func play(all songs: [Track], _ from: Source, shuffled: Bool) {
+        // of what was found the first is the likeliest one
+        let l = shuffled && !from.isSearch ? rounds.order(songs, Self.round(from), without: pale) : songs
+        guard let t = (shuffled ? l.first(where: fine) : nil) ?? l.first else { return }
         shuffle = shuffled
-        source = from
-        let shuffled = shuffled && !from.isSearch  // of what was found the first is the likeliest one
-        let l = shuffled ? rounds.order(songs, round, without: pale) : songs
-        if let t = shuffled ? l.first(where: { refused[$0.video] == nil }) ?? l.first : l.first {
-            play(t, from: songs, from, began: "list")
-        }
+        play(t, from: songs, from, began: "list")
     }
     func toggle() {
         cutOff = nil
@@ -596,21 +585,17 @@ struct Rounds: Codable, Sendable {
             begin(current, why: (out, "repeat"))
             return
         }
-        if !queued.isEmpty {
+        if let q = line.pop() {
             aside = true
             found = nil
-            begin(queued.removeFirst(), why: (out, "queued"))
+            begin(q, why: (out, "queued"))
             return
         }
-        guard let n = order.indices.first(where: { $0 > at && refused[order[$0].video] == nil }) else {
+        guard let n = line.next(where: fine) else {
             // Once more from the start, each round of the shuffle in an order of its own.
-            if again == .all, let l = anew(), let t = l.first(where: { refused[$0.video] == nil }) {
-                order = l
-                at = l.firstIndex { $0.id == t.id } ?? 0
+            if again == .all, let l = anew(), let t = l.first(where: fine) {
+                line.beginAgain(l, with: t)
                 round2 = nil
-                byHand = false
-                self.out = []
-                added = []
                 aside = false
                 counted = false
                 begin(t, why: (out, "repeat"))
@@ -618,8 +603,8 @@ struct Rounds: Codable, Sendable {
             }
             // The end of the list, unless songs are left and YouTube gives none of them.
             if byItself { journal.end("end", at: place.length) }
-            if byItself, let left = order.indices.first(where: { $0 > at }) {
-                fault = refused[order[left].video]
+            if byItself, let left = line.ahead.first {
+                fault = refused[left.video]
                 deck?.pause()
                 playing = false
                 stir()
@@ -630,8 +615,8 @@ struct Rounds: Codable, Sendable {
             return
         }
         aside = false
-        at = n
-        begin(order[at], why: (out, byItself ? "itself" : "next"))
+        line.go(to: n)
+        begin(line.order[n], why: (out, byItself ? "itself" : "next"))
     }
     /// A few seconds in, Previous starts the song again; at its very start it goes one back (Apple Music does the
     /// same).
@@ -641,9 +626,9 @@ struct Rounds: Codable, Sendable {
             afresh()
             return
         }
-        if aside, order.indices.contains(at) {
+        if aside, let t = line.here {
             aside = false
-            begin(order[at], why: ("previous", "previous"))
+            begin(t, why: ("previous", "previous"))
             return
         }
         if !back() { afresh() }
@@ -655,8 +640,8 @@ struct Rounds: Codable, Sendable {
         stretch = (0, 0, false, [])
     }
     private func anew() -> [Track]? {
-        if round2 == nil, !list.isEmpty {
-            var l = shuffle ? rounds.order(list, round, without: pale) : list
+        if round2 == nil, !line.list.isEmpty {
+            var l = shuffle ? rounds.order(line.list, round, without: pale) : line.list
             // The song that has just been passed over unheard is still owed, but not at once.
             if shuffle, l.count > 2, l[0].id == current?.id { l.insert(l.removeFirst(), at: l.count / 2) }
             round2 = l
@@ -665,86 +650,14 @@ struct Rounds: Codable, Sendable {
     }
     /// The playing song may be gone from the list: then the place is already that of the one before it.
     private func back() -> Bool {
-        let here = order.indices.contains(at) && order[at].id != current?.id ? at + 1 : at
-        guard let n = order.indices.last(where: { $0 < here && refused[order[$0].video] == nil }) else { return false }
+        let here = line.here.map { $0.id != current?.id } == true ? line.at + 1 : line.at
+        guard let n = line.last(before: here, where: fine) else { return false }
         way = -1
         aside = false
-        at = n
-        begin(order[at], why: ("previous", "previous"))
+        line.go(to: n)
+        begin(line.order[n], why: ("previous", "previous"))
         return true
     }
-    func playNext(_ songs: [Track]) {
-        guard current != nil else { return }
-        let l = lift(songs)
-        queued.insert(contentsOf: l, at: 0)
-        prepare()
-    }
-    /// A song that was coming anyway changes its place, it does not come twice.
-    private func lift(_ songs: [Track]) -> [Track] {
-        // The same song found elsewhere has no place of the list in its name: it is known by the video.
-        let l = songs.filter { $0.id != current?.id }
-        let v = Set(l.map(\.video))
-        let ids = Set(l.map(\.id)).union(ahead.filter { v.contains($0.video) }.map(\.id))
-        queued.removeAll { ids.contains($0.id) }
-        order = Array(order.prefix(max(0, at + 1))) + ahead.filter { !ids.contains($0.id) }
-        out.formUnion(ids)
-        added.formUnion(ids)
-        return l
-    }
-    /// The list without what was taken out of it by hand or stands in the queue.
-    private func laid(_ l: [Track], _ but: Track?) -> [Track] { l.filter { !out.contains($0.id) || $0.id == but?.id } }
-    /// The order is about to be made anew: what was queued by hand and has not sounded stays queued, wherever it was
-    /// drawn to.
-    private func begun(anew t: Track?) {
-        if byHand {
-            let had = Set(queued.map(\.id))
-            queued += ahead.filter { added.contains($0.id) && !had.contains($0.id) }
-        }
-        queued.removeAll { $0.id == t?.id }
-        byHand = false
-        out = Set(queued.map(\.id))
-        added = out
-    }
-    /// After what was queued before it, ahead of the rest of the list.
-    func queue(_ songs: [Track]) {
-        guard current != nil else { return }
-        let l = lift(songs)
-        // Once put in order by hand it is all one line: after the last of what was queued, there too.
-        if byHand {
-            let i = order.indices.last { $0 > at && added.contains(order[$0].id) } ?? at
-            order.insert(contentsOf: l, at: min(order.count, max(0, i + 1)))
-        } else {
-            queued += l
-        }
-        prepare()
-    }
-    func unqueue(_ songs: [Track]) {
-        let ids = Set(songs.map(\.id))
-        queued.removeAll { ids.contains($0.id) }
-        out.subtract(ids)
-        added.subtract(ids)
-        settle(songs)
-        prepare()
-    }
-    /// Songs of the list that are queued no more go back among those that are coming.
-    private func settle(_ songs: [Track]) {
-        let v = Set(songs.map(\.video))
-        let back = list.filter { v.contains($0.video) && !order.contains($0) }
-        guard !back.isEmpty else { return }
-        out.subtract(back.map(\.id))
-        if shuffle || byHand {
-            for t in back {
-                let from = min(order.count, max(0, at + 1))
-                order.insert(t, at: Int.random(in: from...order.count))
-            }
-            return
-        }
-        let here = order.indices.contains(at) ? order[at] : nil
-        order = laid(list, here)
-        at = here.flatMap { h in order.firstIndex { $0.id == h.id } } ?? at
-    }
-    @ObservationIgnored private var added: Set<String> = []  // queued by hand
-
     // MARK: the sleep timer
 
     enum Sleep: Equatable {
@@ -811,62 +724,31 @@ struct Rounds: Codable, Sendable {
 
     // MARK: the queue as it is seen
 
-    /// Everything that comes after the present song.
-    var coming: [Track] { queued + ahead }
-    private var ahead: ArraySlice<Track> { order.isEmpty ? [] : order[min(order.count, max(0, at + 1))...] }
-    /// Put in order by hand it is one line, the queued songs and the rest of the list alike.
-    private func rest(_ l: [Track]) {
-        order = Array(order.prefix(max(0, at + 1))) + l
-        queued = []
-        byHand = true
+    var coming: [Track] { line.coming }
+    var queued: [Track] { line.queued }
+    /// The neighbours of the song may be others now.
+    private func edit(_ f: () -> Void) {
+        guard current != nil else { return }
+        f()
         prepare()
+        moved?()
     }
-    func moveQueue(_ from: IndexSet, _ to: Int) {
-        var l = coming
-        guard from.allSatisfy(l.indices.contains), to <= l.count else { return }
-        l.move(fromOffsets: from, toOffset: to)
-        rest(l)
-    }
-    func dropQueue(_ ids: Set<String>) {
-        out.formUnion(ids)
-        rest(coming.filter { !ids.contains($0.id) })
-    }
-    // taken out of the queue by hand, though the list still has them
-    @ObservationIgnored private var out: Set<String> = []
+    func playNext(_ songs: [Track]) { edit { line.playNext(songs, after: current) } }
+    func queue(_ songs: [Track]) { edit { line.add(songs, after: current) } }
+    func unqueue(_ songs: [Track]) { edit { line.unqueue(songs, shuffle: shuffle) } }
+    func moveQueue(_ from: IndexSet, _ to: Int) { edit { line.move(from, to) } }
+    func dropQueue(_ ids: Set<String>) { edit { line.drop(ids) } }
+    /// Songs drawn into the queue from elsewhere.
+    func put(_ songs: [Track], at i: Int) { edit { line.put(songs, at: i, but: current) } }
+    func putBack(_ e: Queue.Edit) { edit { line.putBack(e, after: current) } }
     /// A song of the queue at once: those before it are passed over.
     func jump(_ t: Track) {
-        guard let i = coming.firstIndex(where: { $0.id == t.id }) else { return }
+        guard let queued = line.jump(to: t) else { return }
         way = 0
         dead = 0
         found = nil
-        if i < queued.count {
-            queued.removeFirst(i + 1)
-            aside = true
-        } else {
-            at += 1 + i - queued.count
-            queued = []
-            aside = false
-        }
+        aside = queued
         begin(t, why: ("another", "queue"))
-    }
-    /// An edit of the queue undone: what was coming comes again, but for what has been played since.
-    func putBack(_ l: [Track]) {
-        guard let current else { return }
-        let l = l.firstIndex { $0.id == current.id }.map { Array(l[($0 + 1)...]) } ?? l
-        out.subtract(l.map(\.id))
-        rest(l)
-    }
-    /// Songs drawn into the queue from elsewhere.
-    func put(_ songs: [Track], at i: Int) {
-        guard current != nil else { return }
-        let ids = Set(songs.map(\.id))
-        var l = coming
-        var at = min(i, l.count)
-        at -= l.prefix(at).filter { ids.contains($0.id) }.count
-        l.removeAll { ids.contains($0.id) }
-        l.insert(contentsOf: songs.filter { $0.id != current?.id }, at: at)
-        added.formUnion(ids)
-        rest(l)
     }
     func setAgain(_ a: Again) {
         again = a
@@ -883,7 +765,7 @@ struct Rounds: Codable, Sendable {
         stretch.from = s
         place.seconds = s
         from = min(from, s)
-        changed?()
+        moved?()
         guard let d = deck, d.player?.currentItem?.status == .readyToPlay else {
             deck?.start = s
             return
@@ -895,26 +777,16 @@ struct Rounds: Codable, Sendable {
         shuffle = on
         again = a
     }  // as it was at the last launch
-    /// The song of the last launch, at its place, silent until asked.
-    /// What was queued by hand, for the next launch: only what still stands apart from the list.
-    var kept: [Track] {
-        (current.map { c in list.contains { $0.id == c.id } ? [] : [c] } ?? []) + queued
-            + (byHand ? ahead.filter { added.contains($0.id) } : [])
-    }
-    var laidOut: [Track] { list }
-    func restore(_ t: Track, _ songs: [Track], _ from: Source, at s: Double, queue q: [Track] = []) {
-        // Nothing is asked of YouTube before something is pressed.
-        queued = q.filter { $0.id != t.id }
-        added = Set(queued.map(\.id))
-        out = added
-        stretch.from = s
+    var laidOut: [Track] { line.list }
+    /// The song of the last launch, at its place, silent until asked: nothing is asked of YouTube before something is
+    /// pressed.
+    func restore(_ t: Track, _ songs: [Track], _ from: Source, at s: Double, _ k: Queue.Kept) {
         source = from
-        list = songs
+        line = Queue(songs, with: t, dealt: shuffle ? rounds.order(songs, round, first: t) : nil, k)
         current = t
+        stretch.from = s
         place.length = Double(t.seconds)
         place.seconds = min(s, place.length)
-        order = shuffle ? rounds.order(songs, round, first: t) : songs
-        at = shuffle ? 0 : songs.firstIndex { $0.id == t.id } ?? 0
         turned?(t)
     }
     func setShuffle(_ on: Bool) {
@@ -922,69 +794,25 @@ struct Rounds: Codable, Sendable {
         round2 = nil
         defer { changed?() }
         guard current != nil else { return }
-        let here = order.indices.contains(at) ? order[at] : nil
-        begun(anew: nil)
-        if on {
-            order = laid(rounds.order(list, round, first: here, without: pale), here)
-            at = here == nil ? -1 : 0
-        } else {
-            order = laid(list, here)
-            at = here.flatMap { h in order.firstIndex { $0.id == h.id } } ?? -1
-        }
+        line.reorder(dealt: on ? rounds.order(line.list, round, first: line.here, without: pale) : nil, with: current)
         prepare()
     }
     /// The list changed on the screen (sorted, a song added or taken out): what comes next follows it, the song goes
     /// on.
     func follow(_ songs: [Track], _ from: Source) {
-        guard source == from, songs != list else { return }
-        let old = order
-        let here = old.indices.contains(at) ? old[at] : nil
-        let gone = Set(list.map(\.id)).subtracting(songs.map(\.id))
-        list = songs
+        guard source == from, songs != line.list else { return }
         round2 = nil
-        if byHand {
-            // What was taken out of the list goes, what came into it stands at the end, the rest as it was put.
-            let new = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let known = Set(old.map(\.id)).union(queued.map(\.id))
-            at -= old.prefix(max(0, at + 1)).filter { gone.contains($0.id) }.count
-            order =
-                old.filter { !gone.contains($0.id) }.map { new[$0.id] ?? $0 }
-                + songs.filter { !known.contains($0.id) && !out.contains($0.id) }
-        } else if shuffle {
-            let new = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let known = Set(old.map(\.id))
-            let before = old.prefix(max(0, at)).filter { new[$0.id] != nil }.count
-            order = old.compactMap { new[$0.id] }
-            at = here.map { new[$0.id] != nil } == true ? before : before - 1
-            // A new song goes among those still left, one that has sounded (put back by an undo) among the others.
-            let left = Set(rounds.left(songs, round).map(\.id))
-            for t in songs where !known.contains(t.id) && !out.contains(t.id) {
-                let edge = order.indices.first { $0 > at && !left.contains(order[$0].id) } ?? order.count
-                order.insert(t, at: Int.random(in: left.contains(t.id) ? (at + 1)...edge : edge...order.count))
-            }
-        } else {
-            order = laid(songs, here)
-            if let here, let i = order.firstIndex(where: { $0.id == here.id }) {
-                at = i
-            } else {
-                let left = Set(songs.map(\.id))
-                at = old.prefix(max(0, at)).filter { left.contains($0.id) }.count - 1
-            }
-        }
+        line.follow(songs, left: shuffle ? Set(rounds.left(songs, round).map(\.id)) : nil)
         prepare()
     }
     /// A song added a moment ago got its place id from YouTube: the same song under its new name.
-    func rename(_ old: String, _ new: String) {
-        if current?.id == old { current?.entry = new }
-        if let a = armed, a.id == old { armed?.id = new } else if arming != nil { disarm() }
-        for i in order.indices where order[i].id == old { order[i].entry = new }
-        for i in list.indices where list[i].id == old { list[i].entry = new }
-        for i in queued.indices where queued[i].id == old { queued[i].entry = new }
-        if let d = decks.removeValue(forKey: old) {
-            var t = d.track
-            t.entry = new
-            decks[t.id] = d
-        }
+    func rename(_ t: Track, _ entry: String) {
+        var new = t
+        new.entry = entry
+        if current?.id == t.id { current?.entry = entry }
+        if let a = armed, a.id == t.id { armed?.id = new.id } else if arming != nil { disarm() }
+        line.rename(t, entry)
+        if let d = decks.removeValue(forKey: t.id) { decks[new.id] = d }
     }
     /// The app closes: what has sounded is told.
     func leave() {
@@ -1010,10 +838,7 @@ struct Rounds: Codable, Sendable {
         cutOff = nil
         round2 = nil
         source = nil
-        order = []
-        list = []
-        queued = []
-        at = 0
+        line = Queue()
         aside = false
         fault = nil
         place.seconds = 0
@@ -1124,14 +949,12 @@ struct Rounds: Codable, Sendable {
     /// The neighbours are kept ready, everything further is let go.
     private func prepare() {
         guard let current else { return }
-        var near: [Track] = Array(queued.prefix(1))
-        let fine = { (i: Int) in self.refused[self.order[i].video] == nil }
-        near += order.indices.filter { $0 > at && fine($0) }.prefix(2).map { order[$0] }
-        if let b = order.indices.last(where: { $0 < at && fine($0) }) { near.append(order[b]) }
-        if aside, order.indices.contains(at) { near.append(order[at]) }
+        var near = Array(line.queued.prefix(1)) + line.ahead.lazy.filter(fine).prefix(2)
+        if let b = line.last(before: line.at, where: fine) { near.append(line.order[b]) }
+        if aside, let t = line.here { near.append(t) }
         // At the last song of a repeated list the first of the next round is made ready.
-        if again == .all, counted, queued.isEmpty, !order.indices.contains(where: { $0 > at && fine($0) }),
-            let n = anew()?.first(where: { refused[$0.video] == nil })
+        if again == .all, counted, line.queued.isEmpty, line.next(where: fine) == nil,
+            let n = anew()?.first(where: fine)
         {
             near.append(n)
         }
@@ -1175,7 +998,7 @@ struct Rounds: Codable, Sendable {
         let far = [e as NSError, (e as NSError).userInfo[NSUnderlyingErrorKey] as? NSError].contains {
             $0?.domain == NSURLErrorDomain && lost.contains(URLError.Code(rawValue: $0?.code ?? 0))
         }
-        let e: Error = !(e is Fault) && !d.filed && (far || line.currentPath.status != .satisfied) ? Fault.offline : e
+        let e: Error = !(e is Fault) && !d.filed && (far || net.currentPath.status != .satisfied) ? Fault.offline : e
         guard deck === d, let t = current else { return }
         disarm()  // the song may have got its real place id meanwhile
         if d.filed { Task { await Shelf.shared.check(t) } }  // meanwhile it plays from YouTube
@@ -1203,12 +1026,12 @@ struct Rounds: Codable, Sendable {
             }
         }
         // No line: on to the next song that lies on the disk. With none there it waits for the line, as before.
-        if case Fault.offline = e, way > 0, playing, place.seconds < 1, queued.isEmpty,
-            let i = order.indices.first(where: { $0 > at && Shelf.shared.file(order[$0].video) != nil })
+        if case Fault.offline = e, way > 0, playing, place.seconds < 1, line.queued.isEmpty,
+            let i = line.next(where: { Shelf.shared.file($0.video) != nil })
         {
             aside = false
-            at = i
-            begin(order[i], why: ("offline", "itself"))
+            line.go(to: i)
+            begin(line.order[i], why: ("offline", "itself"))
             return
         }
         if case Fault.offline = e { cutOff = playing ? .now : nil }
@@ -1245,7 +1068,7 @@ struct Rounds: Codable, Sendable {
                 }
                 if t.seconds > 0.5, self.playing, !self.counted, let c = self.current {
                     self.counted = true
-                    self.rounds.sounded(c, in: self.list, self.round, without: self.pale)
+                    self.rounds.sounded(c, in: self.line.list, self.round, without: self.pale)
                     self.changed?()
                     if self.again == .all { self.prepare() }
                 }

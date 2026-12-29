@@ -130,9 +130,11 @@ import Observation
         var shuffle = false
         var rounds: Rounds?
         var again: String?
-        var queue: [Track]?
+        var line: Queue.Kept?
+        var queue: [Track]?  // what 0.1 kept of it: only what was queued by hand
         var from: Source?
         var songs: [Track]?
+        var kept: Queue.Kept { line ?? Queue.Kept(queued: queue ?? []) }
     }  // a new field is optional: without it an older file would not be read at all
 
     init(_ p: Player) {
@@ -164,13 +166,14 @@ import Observation
         player.start(s.shuffle, s.again.flatMap(Again.init) ?? .off)
         player.rounds = s.rounds ?? Rounds()
         if let t = s.song, let id = s.list, let mine = playlist(id)?.tracks.first(where: { $0.id == t.id }) {
-            player.restore(mine, songs(id), .playlist(id), at: s.seconds, queue: s.queue ?? [])
+            player.restore(mine, songs(id), .playlist(id), at: s.seconds, s.kept)
         } else if let t = s.song, let from = s.from, let l = s.songs, l.contains(where: { $0.id == t.id }) {
-            player.restore(t, l, from, at: s.seconds, queue: s.queue ?? [])
+            player.restore(t, l, from, at: s.seconds, s.kept)
         }
         changes.halts = { ($0 as? Fault)?.hopeless == true }
         changes.done = { [weak self] in self?.arrived(failed: $0) }
         player.changed = { [weak self] in self?.remember() }
+        player.moved = { [weak self] in self?.rememberSoon() }
         player.journal.full = { [weak self] in self?.whole != nil }
         player.journal.named = { [weak self] s in
             switch s {
@@ -198,6 +201,16 @@ import Observation
     }
     /// Two things to be told at once stand in one message: neither covers the other.
     func tell(_ s: String) { notice = notice.map { $0 + "\n" + s } ?? s }
+    /// At most once a second: a held arrow key is thirty leaps in one.
+    private func rememberSoon() {
+        guard remembering == nil else { return }
+        remembering = Task {
+            try? await Task.sleep(for: .seconds(1))
+            remembering = nil
+            remember()
+        }
+    }
+    @ObservationIgnored private var remembering: Task<Void, Never>?
     func remember() {
         var s = State(
             sorts: sorts, order: order, added: added, shuffle: player.shuffle, rounds: player.rounds,
@@ -207,7 +220,7 @@ import Observation
         if let from = player.source, let (t, at) = player.mark {
             s.song = t
             s.seconds = at
-            s.queue = player.kept
+            s.line = player.line.kept(player.current)
             // An album's or an artist's songs are not in the library's own file: they go along, as many as are ever
             // heard of them.
             if case .playlist(let id) = from {

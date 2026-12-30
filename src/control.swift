@@ -273,14 +273,13 @@ import AppKit
             }
             p.seek(s)
         case "sort":
-            // nosemgrep (the name a list is sorted under, not a secret)
-            let key: String
+            let key: String  // the name a list is sorted under
             switch lib.screen {
             case .playlist(let id): key = id
-            case .artist: key = "artist"
-            case .search, .library: key = "search"
+            case .artist: key = "artist"  // nosemgrep (a name, not a secret)
+            case .search, .library: key = "search"  // nosemgrep (a name, not a secret)
             case .disc(let d): key = d.id
-            case .downloads: key = "downloads"
+            case .downloads: key = "downloads"  // nosemgrep (a name, not a secret)
             default: return "!no songs are shown"
             }
             if rest == "none" {
